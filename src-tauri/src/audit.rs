@@ -22,6 +22,9 @@ use crate::production::{
 #[path="audit/user_administration.rs"]
 pub(crate) mod user_administration;
 
+pub(crate) const MAX_ACTIVE_USERS: i64 = 15;
+pub(crate) const MAX_ADMINISTRATORS: i64 = 2;
+
 const OFFICIAL_EVIDENCE_TYPES: [&str; 5] = [
     "Входящее письмо",
     "Инвойс",
@@ -95,17 +98,14 @@ fn migrate_audit_user_roles(conn: &Connection) -> std::result::Result<(), String
              FROM audit_user;
              DROP TABLE audit_user;
              ALTER TABLE audit_user_v4 RENAME TO audit_user;
-             CREATE UNIQUE INDEX idx_audit_user_single_admin ON audit_user(role) WHERE role='admin';
              COMMIT;
              PRAGMA foreign_keys=ON;";
         if let Err(error) = conn.execute_batch(migration) {
             let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys=ON;");
             return Err(error.to_string());
         }
-    } else {
-        conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_user_single_admin ON audit_user(role) WHERE role='admin';")
-            .map_err(|e| e.to_string())?;
     }
+    conn.execute_batch("DROP INDEX IF EXISTS idx_audit_user_single_admin;").map_err(|e|e.to_string())?;
     let mut violations = conn.prepare("PRAGMA foreign_key_check").map_err(|e| e.to_string())?;
     if violations.exists([]).map_err(|e| e.to_string())? {
         return Err("Миграция ролей нарушила связи журнала подтверждений.".into());
@@ -121,6 +121,7 @@ pub struct AuditUserSummary {
     pub role: String,
     pub key_fingerprint: String,
     pub active: bool,
+    pub deleted: bool,
     pub created_at: String,
 }
 
@@ -441,9 +442,26 @@ fn decrypt_signing_key(user: &AuditUserSecret, pin: &str) -> std::result::Result
     Ok(signing_key)
 }
 
+fn validate_personal_pin(pin:&str)->Result<(),String>{
+    if pin.chars().count()<6 || pin.len()>1024 || pin.contains('\0') || pin.trim().is_empty() {
+        return Err("PIN должен содержать не менее 6 символов (до 1024 байт).".into());
+    }
+    Ok(())
+}
+
+fn active_admin_count(conn:&Connection)->Result<i64,String>{
+    conn.query_row("SELECT count(*) FROM audit_user WHERE active=1 AND role='admin'",[],|row|row.get(0)).map_err(|e|e.to_string())
+}
+
+fn ensure_user_slot(conn:&Connection)->Result<(),String>{
+    let count:i64=conn.query_row("SELECT count(*) FROM audit_user WHERE active=1",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+    if count>=MAX_ACTIVE_USERS{return Err(format!("Достигнут предел: {MAX_ACTIVE_USERS} действующих пользователей, включая администраторов."));}
+    Ok(())
+}
+
 fn load_user(conn: &Connection, user_id: i64) -> std::result::Result<AuditUserSecret, String> {
     conn.query_row(
-        "SELECT id,display_name,role,public_key,encrypted_private_key,kdf_salt,encryption_nonce,key_fingerprint FROM audit_user WHERE id=?1 AND active=1",
+        "SELECT id,display_name,role,public_key,encrypted_private_key,kdf_salt,encryption_nonce,key_fingerprint FROM audit_user WHERE id=?1 AND active=1 AND deleted_at IS NULL",
         [user_id],
         |row| {
             Ok(AuditUserSecret {
@@ -573,7 +591,7 @@ impl ProductionDb {
     pub fn list_audit_users(&self) -> std::result::Result<Vec<AuditUserSummary>, String> {
         let conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
         let mut stmt = conn
-            .prepare("SELECT id,display_name,role,key_fingerprint,active,created_at FROM audit_user ORDER BY active DESC,display_name")
+            .prepare("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user ORDER BY active DESC,display_name")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
@@ -583,7 +601,7 @@ impl ProductionDb {
                     role: row.get(2)?,
                     key_fingerprint: row.get(3)?,
                     active: row.get::<_, i64>(4)? == 1,
-                    created_at: row.get(5)?,
+                    created_at: row.get(5)?, deleted: row.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -600,12 +618,12 @@ impl ProductionDb {
         let conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
         let (user, _) = authenticate(&conn, user_id, pin, RoleRequirement::AnySigner)?;
         conn.query_row(
-            "SELECT id,display_name,role,key_fingerprint,active,created_at FROM audit_user WHERE id=?1",
+            "SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user WHERE id=?1",
             [user.id],
             |row| Ok(AuditUserSummary {
                 id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?,
                 key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1,
-                created_at: row.get(5)?,
+                created_at: row.get(5)?, deleted: row.get(6)?,
             }),
         ).map_err(|e| e.to_string())
     }
@@ -621,22 +639,22 @@ impl ProductionDb {
         if display_name.chars().count() > 160 {
             return Err("ФИО не должно превышать 160 символов.".into());
         }
-        if input.pin.chars().count() < 6 {
-            return Err("PIN должен содержать не менее 6 символов.".into());
-        }
+        validate_personal_pin(&input.pin)?;
         let mut conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
-        let count: i64 = conn
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let count: i64 = tx
             .query_row("SELECT COUNT(*) FROM audit_user", [], |row| row.get(0))
             .map_err(|e| e.to_string())?;
         if count > 0 {
             let authorizing_user_id = input
                 .admin_user_id
-                .ok_or_else(|| "Выберите действующего пользователя, создающего профиль.".to_string())?;
+                .ok_or_else(|| "Выберите действующего администратора, создающего профиль.".to_string())?;
             let authorizing_pin = input
                 .admin_pin
                 .as_deref()
-                .ok_or_else(|| "Введите PIN пользователя, создающего профиль.".to_string())?;
-            authenticate(&conn, authorizing_user_id, authorizing_pin, RoleRequirement::AnySigner)?;
+                .ok_or_else(|| "Введите PIN администратора.".to_string())?;
+            authenticate(&tx, authorizing_user_id, authorizing_pin, RoleRequirement::Admin)?;
+            ensure_user_slot(&tx)?;
         }
         let mut rng = OsRng;
         let signing_key = SigningKey::generate(&mut rng);
@@ -650,19 +668,33 @@ impl ProductionDb {
             match requested_role {
                 "project_manager" => "project_manager",
                 "reviewer" => "reviewer",
-                "admin" => return Err("В программе уже есть администратор. Можно создать руководителя проекта или проверяющего.".into()),
+                "admin" => {
+                    if active_admin_count(&tx)? >= MAX_ADMINISTRATORS { return Err(format!("В программе допускается не более {MAX_ADMINISTRATORS} действующих администраторов.")); }
+                    "admin"
+                },
                 _ => return Err("Неизвестная роль профиля подписи.".into()),
             }
         };
         let now = Local::now().to_rfc3339();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute(
             "INSERT INTO audit_user(display_name,role,public_key,encrypted_private_key,kdf_salt,encryption_nonce,key_fingerprint,active,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8)",
             params![display_name,role,B64.encode(public_key),encrypted,salt,nonce,fingerprint,now],
         ).map_err(|e| if e.to_string().contains("UNIQUE") {"Пользователь с таким ФИО уже существует.".to_string()} else {e.to_string()})?;
         let id = tx.last_insert_rowid();
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(AuditUserSummary { id, display_name, role: role.into(), key_fingerprint: fingerprint, active: true, created_at: now })
+        Ok(AuditUserSummary { id, display_name, role: role.into(), key_fingerprint: fingerprint, active: true, deleted: false, created_at: now })
+    }
+
+    pub fn change_personal_pin(&self, user_id:i64, current_pin:&str, new_pin:&str) -> Result<(),String> {
+        validate_personal_pin(new_pin)?;
+        if current_pin==new_pin { return Err("Новый PIN должен отличаться от текущего.".into()); }
+        let mut conn=self.conn.lock().map_err(|_|"База данных занята")?;
+        let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let (_,key)=authenticate(&tx,user_id,current_pin,RoleRequirement::AnySigner)?;
+        let (encrypted,salt,nonce)=encrypt_signing_key(&key,new_pin)?;
+        tx.execute("UPDATE audit_user SET encrypted_private_key=?1,kdf_salt=?2,encryption_nonce=?3 WHERE id=?4",
+            params![encrypted,salt,nonce,user_id]).map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())
     }
 
     pub fn save_signed_snapshot(
@@ -990,7 +1022,15 @@ pub fn audit_authorize_admin(user_id: i64, pin: String, db: State<'_, Production
 
 #[cfg(not(feature = "server"))]
 #[tauri::command]
-pub fn audit_create_user(input: CreateAuditUserInput, db: State<'_, ProductionDb>, network: State<'_, NetworkRuntime>) -> std::result::Result<AuditUserSummary, String> { network.with_write(&db, || db.create_audit_user(input)) }
+pub fn audit_create_user(input: CreateAuditUserInput, db: State<'_, ProductionDb>, network: State<'_, NetworkRuntime>, session: State<'_,crate::local_desktop::LocalSession>) -> Result<AuditUserSummary,String> {
+    let identity=session.exchange_identity()?;
+    match identity.as_ref(){
+        Some(user) if user.role=="admin" && input.admin_user_id==Some(user.id)=>{},
+        None if session.is_bootstrapping() && input.admin_user_id.is_none()=>{},
+        _=>return Err("Создавать пользователей может только вошедший администратор.".into()),
+    }
+    network.with_write(&db, || db.create_audit_user(input))
+}
 
 #[cfg(not(feature = "server"))]
 #[tauri::command]
@@ -1050,13 +1090,13 @@ mod tests {
     }
 
     #[test]
-    fn roles_allow_delegated_profiles_manager_completion_and_admin_reopen() {
+    fn roles_require_admin_for_profile_creation_and_admin_reopen() {
         let db=ProductionDb::memory().unwrap();let owner=admin(&db);
         let manager=db.create_audit_user(CreateAuditUserInput { display_name:"Руководитель".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
-        let reviewer=db.create_audit_user(CreateAuditUserInput { display_name:"Заместитель директора".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(manager.id),admin_pin:Some("111111".into()) }).unwrap();
+        let reviewer=db.create_audit_user(CreateAuditUserInput { display_name:"Заместитель директора".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
         assert_eq!(manager.role,"project_manager");assert_eq!(reviewer.role,"reviewer");
         let duplicate_admin=db.create_audit_user(CreateAuditUserInput { display_name:"Второй администратор".into(),pin:"333333".into(),is_admin:false,role:Some("admin".into()),admin_user_id:Some(reviewer.id),admin_pin:Some("222222".into()) }).unwrap_err();
-        assert!(duplicate_admin.contains("уже есть администратор"));
+        assert!(duplicate_admin.contains("профиль администратора"));
         let mut snapshot=sample(StageStatus::Work);
         let created=db.save_signed_snapshot(&snapshot,manager.id,"111111","Создание руководителем",None).unwrap();
         snapshot=db.load_snapshot_by_id(created.project_id).unwrap().unwrap();snapshot.stages[0].status=StageStatus::Done;

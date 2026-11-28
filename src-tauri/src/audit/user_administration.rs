@@ -5,6 +5,10 @@ use serde_json::{json, Value};
 const PAGE_SIZE: u32 = 50;
 
 pub(super) fn initialize(conn: &Connection) -> Result<(), String> {
+    let has_deleted_at:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('audit_user') WHERE name='deleted_at')",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+    if !has_deleted_at {
+        conn.execute_batch("ALTER TABLE audit_user ADD COLUMN deleted_at TEXT NULL").map_err(|e|e.to_string())?;
+    }
     conn.execute_batch("CREATE TABLE IF NOT EXISTS audit_user_change (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       target_user_id INTEGER NOT NULL REFERENCES audit_user(id) ON DELETE RESTRICT,
@@ -24,11 +28,13 @@ pub struct UserState {
     pub display_name: String,
     pub role: String,
     pub active: bool,
+    #[serde(default)]
+    pub deleted: bool,
     pub key_fingerprint: String,
 }
 impl From<&AuditUserSummary> for UserState {
     fn from(user: &AuditUserSummary) -> Self {
-        Self { display_name: user.display_name.clone(), role: user.role.clone(), active: user.active, key_fingerprint: user.key_fingerprint.clone() }
+        Self { display_name: user.display_name.clone(), role: user.role.clone(), active: user.active, deleted:user.deleted, key_fingerprint: user.key_fingerprint.clone() }
     }
 }
 
@@ -45,6 +51,16 @@ pub struct UpdateUserInput {
     pub comment: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteUserInput {
+    pub target_user_id: i64,
+    pub expected: UserState,
+    pub admin_user_id: i64,
+    pub admin_pin: String,
+    pub comment: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct UserUpdateResult {
@@ -53,8 +69,8 @@ pub struct UserUpdateResult {
 }
 
 fn read_user(conn: &Connection, id: i64) -> Result<AuditUserSummary, String> {
-    conn.query_row("SELECT id,display_name,role,key_fingerprint,active,created_at FROM audit_user WHERE id=?1", [id], |row| {
-        Ok(AuditUserSummary { id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?, key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1, created_at: row.get(5)? })
+    conn.query_row("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user WHERE id=?1", [id], |row| {
+        Ok(AuditUserSummary { id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?, key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1, created_at: row.get(5)?, deleted: row.get(6)? })
     }).optional().map_err(|e| e.to_string())?.ok_or_else(|| "Пользователь не найден. Обновите список.".into())
 }
 
@@ -77,9 +93,13 @@ pub(super) fn verify_registered_changes(conn: &Connection) -> Result<UserLogVeri
         let mut input=stored_previous.as_bytes().to_vec();input.extend_from_slice(payload.as_bytes());
         let after=value.as_ref().and_then(|v|serde_json::from_value::<UserState>(v["after"].clone()).ok());
         let before=value.as_ref().and_then(|v|serde_json::from_value::<UserState>(v["before"].clone()).ok());
-        let valid_payload=value.as_ref().is_some_and(|v|v["version"]==1 && v["eventType"]=="user_updated" && v["targetUserId"]==target && v["actorUserId"]==actor && v["createdAt"]==created_at && v["previousHash"]==stored_previous && v["comment"].as_str().is_some_and(|s|!s.trim().is_empty()) && before.is_some() && after.is_some());
+        let valid_payload=value.as_ref().is_some_and(|v|v["version"]==1 && matches!(v["eventType"].as_str(),Some("user_updated"|"user_deleted")) && v["targetUserId"]==target && v["actorUserId"]==actor && v["createdAt"]==created_at && v["previousHash"]==stored_previous && v["comment"].as_str().is_some_and(|s|!s.trim().is_empty()) && before.is_some() && after.is_some());
         let valid_actor=registered.as_ref().is_some_and(|(key,fp,role)|key==&public_key && role=="admin" && verify_event_signer(conn,actor,fp,&public_key).is_ok() && value.as_ref().is_some_and(|v|v["actorKeyFingerprint"]==*fp));
-        let valid_transition=before.as_ref().is_some_and(|b|latest.get(&target).is_none_or(|old|old==b)) && after.as_ref().is_some_and(|a|before.as_ref().is_some_and(|b|a.key_fingerprint==b.key_fingerprint));
+        let valid_transition=before.as_ref().is_some_and(|b|latest.get(&target).is_none_or(|old|old==b)) && after.as_ref().is_some_and(|a|before.as_ref().is_some_and(|b|a.key_fingerprint==b.key_fingerprint && !b.deleted && match value.as_ref().and_then(|v|v["eventType"].as_str()) {
+            Some("user_updated")=>!a.deleted,
+            Some("user_deleted")=>a.deleted && !a.active && a.display_name==b.display_name && a.role==b.role,
+            _=>false,
+        }));
         if previous==stored_previous && sha256_hex(&input)==hash && verify_signature(&hash,&signature,&public_key).is_ok() && valid_payload && valid_actor && valid_transition {
             result.valid+=1;
         } else {
@@ -96,6 +116,16 @@ pub(super) fn verify_registered_changes(conn: &Connection) -> Result<UserLogVeri
     Ok(result)
 }
 
+fn append_profile_change(tx:&Transaction, actor:&AuditUserSecret,key:&SigningKey,target:i64,before:&UserState,after:&UserState,event_type:&str,comment:&str,created_at:&str)->Result<(),String>{
+    let previous:String=tx.query_row("SELECT event_hash FROM audit_user_change ORDER BY seq DESC LIMIT 1",[],|row|row.get(0)).optional().map_err(|e|e.to_string())?.unwrap_or_default();
+    let payload=json!({"version":1,"eventType":event_type,"eventId":Uuid::new_v4().to_string(),"targetUserId":target,"actorUserId":actor.id,"actorName":actor.display_name,"actorKeyFingerprint":actor.key_fingerprint,"before":before,"after":after,"comment":comment,"createdAt":created_at,"previousHash":previous});
+    let body=serde_json::to_string(&payload).map_err(|e|e.to_string())?;
+    let mut digest=previous.as_bytes().to_vec();digest.extend_from_slice(body.as_bytes());
+    let hash=sha256_hex(&digest);let signature=B64.encode(key.sign(hash.as_bytes()).to_bytes());
+    tx.execute("INSERT INTO audit_user_change(target_user_id,actor_user_id,payload_json,previous_hash,event_hash,signature,public_key,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![target,actor.id,body,previous,hash,signature,actor.public_key,created_at]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
 impl ProductionDb {
     pub fn update_audit_user(&self, input: UpdateUserInput) -> Result<UserUpdateResult, String> {
         let name=clean(&input.display_name);
@@ -104,31 +134,52 @@ impl ProductionDb {
         if comment.is_empty() || comment.chars().count()>2000 { return Err("Укажите причину изменения профиля: от 1 до 2000 символов.".into()); }
         if !matches!(input.role.as_str(),"admin"|"reviewer"|"project_manager") { return Err("Неизвестная роль пользователя.".into()); }
         let mut conn=self.conn.lock().map_err(|_|"База данных занята")?;
-        let (admin,key)=authenticate(&conn,input.admin_user_id,&input.admin_pin,RoleRequirement::Admin)?;
-        let tx=conn.transaction().map_err(|e|e.to_string())?;
+        let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let (admin,key)=authenticate(&tx,input.admin_user_id,&input.admin_pin,RoleRequirement::Admin)?;
         let integrity=verify_registered_changes(&tx)?;
         if !integrity.errors.is_empty() { return Err("Журнал управления пользователями повреждён. Выполните проверку целостности и восстановление копии.".into()); }
         let current=read_user(&tx,input.target_user_id)?;
         let before=UserState::from(&current);
         if input.expected!=before { return Err("Этот профиль уже изменён в другом окне. Обновите список и проверьте изменения заново.".into()); }
-        if current.role=="admin" && (input.role!="admin" || !input.active) { return Err("Единственного администратора нельзя заблокировать или перевести в другую роль.".into()); }
-        if current.role!="admin" && input.role=="admin" { return Err("В программе может быть только один администратор.".into()); }
-        let after=UserState {display_name:name,role:input.role,active:input.active,key_fingerprint:current.key_fingerprint.clone()};
+        if current.deleted {return Err("Удалённый профиль нельзя изменить.".into());}
+        if current.role=="admin" && (input.role!="admin" || !input.active) { return Err("Роль и доступ администратора нельзя изменить в этой форме. Второго администратора можно удалить отдельно.".into()); }
+        if current.role!="admin" && input.role=="admin" { return Err("Создайте второй профиль администратора через «Добавить пользователя».".into()); }
+        if !current.active && input.active {ensure_user_slot(&tx)?;}
+        let after=UserState {display_name:name,role:input.role,active:input.active,deleted:false,key_fingerprint:current.key_fingerprint.clone()};
         if after==before { return Err("В профиле нет изменений.".into()); }
         let created_at=Local::now().to_rfc3339();
         tx.execute("UPDATE audit_user SET display_name=?1,role=?2,active=?3,revoked_at=CASE WHEN ?3=1 THEN NULL WHEN active=1 THEN ?4 ELSE revoked_at END WHERE id=?5", params![after.display_name,after.role,i64::from(after.active),if after.active {None}else{Some(created_at.as_str())},current.id])
             .map_err(|e|if e.to_string().contains("UNIQUE") {"Пользователь с таким ФИО уже существует.".into()}else{e.to_string()})?;
-        let previous:String=tx.query_row("SELECT event_hash FROM audit_user_change ORDER BY seq DESC LIMIT 1",[],|row|row.get(0)).optional().map_err(|e|e.to_string())?.unwrap_or_default();
-        let payload=json!({"version":1,"eventType":"user_updated","eventId":Uuid::new_v4().to_string(),"targetUserId":current.id,"actorUserId":admin.id,"actorName":admin.display_name,"actorKeyFingerprint":admin.key_fingerprint,"before":before,"after":after,"comment":comment,"createdAt":created_at,"previousHash":previous});
-        let body=serde_json::to_string(&payload).map_err(|e|e.to_string())?;
-        let mut digest=previous.as_bytes().to_vec();digest.extend_from_slice(body.as_bytes());
-        let hash=sha256_hex(&digest);let signature=B64.encode(key.sign(hash.as_bytes()).to_bytes());
-        tx.execute("INSERT INTO audit_user_change(target_user_id,actor_user_id,payload_json,previous_hash,event_hash,signature,public_key,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![current.id,admin.id,body,previous,hash,signature,admin.public_key,created_at]).map_err(|e|e.to_string())?;
+        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_updated",&comment,&created_at)?;
         let updated=read_user(&tx,current.id)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
         let backup_warning=self.create_backup("auto-save").err().map(|error|format!("Профиль изменён, но резервная копия не создана: {error}"));
         Ok(UserUpdateResult {user:updated,backup_warning})
+    }
+
+    pub fn delete_audit_user(&self,input:DeleteUserInput)->Result<UserUpdateResult,String>{
+        let comment=clean(&input.comment);
+        if comment.is_empty() || comment.chars().count()>2000 {return Err("Укажите причину удаления профиля: от 1 до 2000 символов.".into());}
+        let mut conn=self.conn.lock().map_err(|_|"База данных занята")?;
+        let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let (admin,key)=authenticate(&tx,input.admin_user_id,&input.admin_pin,RoleRequirement::Admin)?;
+        if !verify_registered_changes(&tx)?.errors.is_empty() {return Err("Журнал управления пользователями повреждён. Выполните проверку целостности.".into());}
+        let current=read_user(&tx,input.target_user_id)?;
+        let before=UserState::from(&current);
+        if current.deleted || before!=input.expected {return Err("Профиль уже изменён или удалён. Обновите список.".into());}
+        if current.id==admin.id {return Err("Собственный административный профиль удалить нельзя.".into());}
+        if current.role=="admin" && current.active && active_admin_count(&tx)?<=1 {return Err("Последнего администратора удалить нельзя.".into());}
+        // Retain the public key and ID for historical signatures, but remove the PIN-protected key.
+        let created_at=Local::now().to_rfc3339();
+        tx.execute("UPDATE audit_user SET active=0,revoked_at=?1,deleted_at=?1,encrypted_private_key='',kdf_salt='',encryption_nonce='' WHERE id=?2",params![created_at,current.id]).map_err(|e|e.to_string())?;
+        let after=UserState{active:false,deleted:true,..before.clone()};
+        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_deleted",&comment,&created_at)?;
+        let user=read_user(&tx,current.id)?;
+        tx.commit().map_err(|e|e.to_string())?;
+        drop(conn);
+        let backup_warning=self.create_backup("auto-save").err().map(|error|format!("Профиль удалён, но резервная копия не создана: {error}"));
+        Ok(UserUpdateResult{user,backup_warning})
     }
 
     pub fn audit_user_statistics(&self,target_user_id:i64,admin_user_id:i64,admin_pin:&str,from:Option<String>,to:Option<String>,offset:u32)->Result<Value,String> {
@@ -165,6 +216,14 @@ pub fn audit_admin_update_user(input:UpdateUserInput,db:State<'_,ProductionDb>,n
 
 #[cfg(not(feature="server"))]
 #[tauri::command]
+pub fn audit_admin_delete_user(input:DeleteUserInput,db:State<'_,ProductionDb>,network:State<'_,NetworkRuntime>,session:State<'_,crate::local_desktop::LocalSession>)->Result<UserUpdateResult,String>{
+    let identity=session.exchange_identity()?;
+    if identity.as_ref().map(|user|user.id)!=Some(input.admin_user_id) {return Err("Войдите в программу под своим профилем администратора.".into());}
+    network.with_write(&db,||db.delete_audit_user(input))
+}
+
+#[cfg(not(feature="server"))]
+#[tauri::command]
 pub fn audit_admin_user_statistics(target_user_id:i64,admin_user_id:i64,admin_pin:String,from:Option<String>,to:Option<String>,offset:u32,db:State<'_,ProductionDb>,network:State<'_,NetworkRuntime>)->Result<Value,String> {
     network.with_read(&db,||db.audit_user_statistics(target_user_id,admin_user_id,&admin_pin,from,to,offset))
 }
@@ -195,7 +254,7 @@ mod tests {
         assert!(db.audit_user_statistics(user.id,admin.id,"wrong-pin",None,None,0).is_err());
     }
     #[test]
-    fn only_one_administrator_is_preserved_and_duplicates_roll_back(){
+    fn administrator_role_cannot_be_changed_in_edit_and_duplicates_roll_back(){
         let (db,admin,user)=setup();
         let mut input=change(&admin,&admin);input.role="reviewer".into();assert!(db.update_audit_user(input).is_err());
         let mut input=change(&admin,&admin);input.role="admin".into();input.active=false;assert!(db.update_audit_user(input).is_err());
@@ -204,6 +263,46 @@ mod tests {
         assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.role=="admin"&&u.active).count(),1);
         assert_eq!(verify_registered_changes(&db.conn.lock().unwrap()).unwrap().checked,0);
     }
+    #[test]
+    fn only_two_admins_and_fifteen_active_users_can_be_created(){
+        let (db,admin,user)=setup();
+        let create=|name:&str,role:&str,by:i64,pin:&str|db.create_audit_user(CreateAuditUserInput{
+            display_name:name.into(),pin:"333333".into(),is_admin:false,role:Some(role.into()),admin_user_id:Some(by),admin_pin:Some(pin.into())
+        });
+        assert!(create("Запрещённый","project_manager",user.id,"111111").is_err());
+        let second=create("Второй администратор","admin",admin.id,"739201").unwrap();
+        assert!(create("Третий администратор","admin",second.id,"333333").unwrap_err().contains("не более 2"));
+        for i in 0..12 {create(&format!("Участник {i}"),"reviewer",second.id,"333333").unwrap();}
+        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),15);
+        assert!(create("Лишний профиль","project_manager",second.id,"333333").unwrap_err().contains("15 действующих"));
+        let removed=db.delete_audit_user(DeleteUserInput{target_user_id:user.id,expected:UserState::from(&user),admin_user_id:second.id,admin_pin:"333333".into(),comment:"Уволен".into()}).unwrap();
+        assert!(removed.user.deleted);
+        create("Новый профиль","project_manager",second.id,"333333").unwrap();
+        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),15);
+    }
+
+    #[test]
+    fn pin_change_preserves_signatures_and_admin_removal_retains_audit(){
+        let (db,admin,user)=setup();
+        let saved=db.save_signed_snapshot(&sample(),user.id,"111111","Сохранение до смены PIN",None).unwrap();
+        assert!(db.change_personal_pin(user.id,"wrong-pin","825733").is_err());
+        db.change_personal_pin(user.id,"111111","825733").unwrap();
+        assert!(db.authorize_user(user.id,"111111").is_err());
+        assert_eq!(db.authorize_user(user.id,"825733").unwrap().key_fingerprint,user.key_fingerprint);
+        let remove=|u:&AuditUserSummary,a:i64,pin:&str|db.delete_audit_user(DeleteUserInput{target_user_id:u.id,expected:UserState::from(u),admin_user_id:a,admin_pin:pin.into(),comment:"Проверка удаления".into()});
+        assert!(remove(&admin,user.id,"825733").is_err());
+        assert!(remove(&admin,admin.id,"739201").is_err());
+        let second=db.create_audit_user(CreateAuditUserInput{display_name:"Второй администратор".into(),pin:"333333".into(),role:Some("admin".into()),is_admin:true,admin_user_id:Some(admin.id),admin_pin:Some("739201".into())}).unwrap();
+        remove(&user,second.id,"333333").unwrap();
+        remove(&second,admin.id,"739201").unwrap();
+        assert!(db.authorize_user(user.id,"825733").is_err());
+        assert!(db.authorize_user(second.id,"333333").is_err());
+        assert_eq!(db.verify_audit_log(admin.id,"739201",Some(saved.project_id)).unwrap().invalid_events,0);
+        let stats=db.audit_user_statistics(user.id,admin.id,"739201",None,None,0).unwrap();
+        assert_eq!(stats["summary"]["journalEntries"],1);
+        assert_eq!(stats["profileChanges"][0]["eventType"],"user_deleted");
+    }
+
     #[test]
     fn rename_and_role_changes_keep_pin_keys_history_and_detect_stale_edit(){
         let (db,admin,user)=setup();

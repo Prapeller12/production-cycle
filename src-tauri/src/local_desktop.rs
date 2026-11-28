@@ -32,12 +32,20 @@ impl LocalSession {
         result["state"] = json!("active");
         Ok(result)
     }
+    pub(crate) fn is_bootstrapping(&self)->bool {self.1.load(Ordering::SeqCst)}
     pub(crate) fn exchange_identity(&self)->Result<std::sync::MutexGuard<'_,Option<AuditUserSummary>>,String>{
         self.0.lock().map_err(|_|"Сеанс занят.".into())
     }
     pub(crate) fn user(&self) -> Result<AuditUserSummary, String> {
         self.0.lock().map_err(|_| "Сеанс занят")?.clone().ok_or_else(|| "Войдите под своим профилем.".into())
     }
+}
+
+#[tauri::command]
+pub fn local_change_personal_pin(current_pin:String,new_pin:String,db:State<'_,ProductionDb>,session:State<'_,LocalSession>,network:State<'_,NetworkRuntime>)->Result<(),String>{
+    let identity=session.exchange_identity()?;
+    let user=identity.as_ref().ok_or("Войдите под своим профилем перед сменой PIN.")?;
+    network.with_write(&db,||db.change_personal_pin(user.id,&current_pin,&new_pin))
 }
 
 #[tauri::command]
@@ -160,7 +168,7 @@ mod tests {
         assert_eq!(session.status().unwrap()["active"], true);
         assert!(session.login(&db,Some(1),"").is_err());
     }
-    fn test_user(id:i64,fingerprint:&str)->AuditUserSummary{AuditUserSummary{id,display_name:"Профиль".into(),role:"signer".into(),key_fingerprint:fingerprint.into(),active:true,created_at:"2026-11-17".into()}}
+    fn test_user(id:i64,fingerprint:&str)->AuditUserSummary{AuditUserSummary{id,display_name:"Профиль".into(),role:"signer".into(),key_fingerprint:fingerprint.into(),active:true,deleted:false,created_at:"2026-11-17".into()}}
     #[test]
     fn preference_owner_rejects_bootstrap_logout_and_delayed_other_profile(){
         let root=std::env::temp_dir().join(format!("statistics-owner-{}",uuid::Uuid::new_v4()));

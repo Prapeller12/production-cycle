@@ -22,7 +22,7 @@ const NETWORK_CLIENT_ENV: &str = "PRODUCTION_CYCLE_NETWORK_CLIENT";
 const NETWORK_ROOT_ENV: &str = "PRODUCTION_CYCLE_SHARED_ROOT";
 const NETWORK_RECOVERY_ENV: &str = "PRODUCTION_CYCLE_NETWORK_RECOVERY";
 const CACHE_ORIGIN_MARKER: &str = ".network-shared-root";
-const DEFAULT_MAX_CLIENTS: usize = 3;
+const DEFAULT_MAX_CLIENTS: usize = crate::audit::MAX_ACTIVE_USERS as usize;
 const MAX_SESSION_METADATA_BYTES: u64 = 16 * 1024;
 const MAX_PENDING_DRAFT_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -127,7 +127,7 @@ impl NetworkRuntime {
         let shared_root=PathBuf::from(shared).canonicalize().map_err(|e|format!("Сетевая папка недоступна: {e}"))?;
         let config=read_network_config(&shared_root.join("config/network.json"))?;
         if !config.enabled{return Err("Сетевой режим отключён в config/network.json".into())}
-        if config.max_clients!=DEFAULT_MAX_CLIENTS{return Err("Тестовая сетевая версия поддерживает ровно 3 одновременных компьютера.".into())}
+        if !(1..=DEFAULT_MAX_CLIENTS).contains(&config.max_clients){return Err(format!("Допустимое число одновременных сетевых сеансов: от 1 до {DEFAULT_MAX_CLIENTS}."))}
         for relative in ["shared/database","shared/sessions","shared/control","shared/drafts","shared/backups","shared/exports"]{
             super::launch::probe_directory(&shared_root.join(relative))?;
         }
@@ -356,7 +356,7 @@ impl NetworkRuntime {
         let victim=self.newest_non_admin_session()?;
         let Some(victim)=victim else{return Ok(NetworkLoginResult{state:"full".into(),occupied:self.maximum,maximum:self.maximum,evicted_display_name:None})};
         let request=self.root()?.join("shared/control").join(format!("{}.evict",victim.session_id));
-        atomic_write(&request,serde_json::to_vec_pretty(&serde_json::json!({"requestedAt":Local::now().to_rfc3339(),"reason":"Вход администратора при занятых 3 из 3 слотах"})).map_err(|e|e.to_string())?.as_slice())?;
+        atomic_write(&request,serde_json::to_vec_pretty(&serde_json::json!({"requestedAt":Local::now().to_rfc3339(),"reason":format!("Вход администратора: заняты все {} мест",self.maximum)})).map_err(|e|e.to_string())?.as_slice())?;
         let started=Instant::now();
         while started.elapsed()<Duration::from_secs(15){
             if let Some(active)=self.try_acquire_slot(user_id,&display_name,&role)?{
@@ -866,7 +866,7 @@ mod tests{
         let local_data=root.join(client);fs::create_dir_all(local_data.join("network-pending")).unwrap();
         NetworkRuntime{enabled:true,version:"test".into(),maximum:3,shared_root:Some(root.to_path_buf()),recovery_data:local_data.clone(),local_data,session:Mutex::new(None)}
     }
-    fn user(id:i64,role:&str)->AuditUserSummary{AuditUserSummary{id,display_name:format!("Пользователь {id}"),role:role.into(),key_fingerprint:format!("KEY{id}"),active:true,created_at:"2026-10-05T12:00:00+03:00".into()}}
+    fn user(id:i64,role:&str)->AuditUserSummary{AuditUserSummary{id,display_name:format!("Пользователь {id}"),role:role.into(),key_fingerprint:format!("KEY{id}"),active:true,deleted:false,created_at:"2026-10-05T12:00:00+03:00".into()}}
     fn draft_snapshot()->ProductionSnapshot{
         serde_json::from_value(serde_json::json!({"databaseId":null,"project":{"name":"Локальный черновик","orderNo":"DRAFT","initiator":"И","executor":"И","enterprise":"П","start":"2026-09-01","deadline":"2026-11-30"},"stages":[],"nextSeq":1})).unwrap()
     }
@@ -1022,19 +1022,20 @@ mod tests{
         assert_eq!(recovered.list_projects().unwrap()[0].name,"Локальный черновик");
         drop((client,db,recovered));let _=fs::remove_dir_all(root);
     }
-    #[test]fn exactly_three_sessions_are_allowed(){
+    #[test]fn fifteen_network_sessions_are_allowed_and_released(){
         let root=env::temp_dir().join(format!("production-network-slots-{}",Uuid::new_v4()));
-        let first=runtime(&root,"client-1");
-        let second=runtime(&root,"client-2");
-        let third=runtime(&root,"client-3");
-        let fourth=runtime(&root,"client-4");
-        assert_eq!(first.login(Some(user(1,"project_manager"))).unwrap().state,"active");
-        assert_eq!(second.login(Some(user(2,"reviewer"))).unwrap().state,"active");
-        assert_eq!(third.login(Some(user(3,"project_manager"))).unwrap().state,"active");
-        let denied=fourth.login(Some(user(4,"reviewer"))).unwrap();assert_eq!(denied.state,"full");assert_eq!(denied.occupied,3);
-        first.release().unwrap();
-        assert_eq!(fourth.login(Some(user(4,"reviewer"))).unwrap().state,"active");
-        drop((second,third,fourth,first));let _=fs::remove_dir_all(root);
+        let clients=(1..=DEFAULT_MAX_CLIENTS+1).map(|index|{
+            let mut client=runtime(&root,&format!("client-{index}"));client.maximum=DEFAULT_MAX_CLIENTS;client
+        }).collect::<Vec<_>>();
+        for (index,client) in clients[..DEFAULT_MAX_CLIENTS].iter().enumerate(){
+            assert_eq!(client.login(Some(user(index as i64+1,"project_manager"))).unwrap().state,"active");
+        }
+        let extra=&clients[DEFAULT_MAX_CLIENTS];
+        let denied=extra.login(Some(user(16,"reviewer"))).unwrap();
+        assert_eq!(denied.state,"full");assert_eq!(denied.occupied,15);assert_eq!(denied.maximum,15);
+        clients[0].release().unwrap();
+        assert_eq!(extra.login(Some(user(16,"reviewer"))).unwrap().state,"active");
+        drop(clients);let _=fs::remove_dir_all(root);
     }
     #[test]fn bootstrap_session_is_bound_after_profile_creation(){
         let root=env::temp_dir().join(format!("production-bootstrap-{}",Uuid::new_v4()));

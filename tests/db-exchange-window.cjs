@@ -48,6 +48,75 @@ const run=async()=>{
     const projects=await page.evaluate(()=>window.__TAURI__.core.invoke('production_list_projects'));assert.equal(projects.length,1);assert.equal(projects[0].stageCount,1);
     assert.notEqual(fs.readFileSync(path.join(root,'shared/database/production-cycle.db')).subarray(0,16).toString(),'SQLite format 3\0');
   }
+  if(!isShared){
+    await page.locator('#xdbClose').count().then(async count=>{
+      if(count)await page.locator('#xdbClose').click();
+      else await page.locator('#exchangeDbModal [data-close="exchangeDbModal"]').first().click();
+    });
+    await page.locator('#profilesBtn').click();
+    await page.locator('#createUserDetails summary').click();
+    async function create(name,role,newPin){
+      await page.locator('#newAuditUserName').fill(name);
+      await page.locator('#newAuditUserRole').selectOption(role);
+      await page.locator('#newAuditUserPin').fill(newPin);
+      await page.locator('#newAuditUserPinConfirm').fill(newPin);
+      await page.locator('#authorizingUserPin').fill(pin);
+      await page.locator('#createAuditUserBtn').click();
+      await page.waitForFunction(name=>document.querySelector('#auditUserError .ok')?.textContent.includes(name),name);
+    }
+    await create('Второй администратор QA','admin','847591');
+    await create('Руководитель QA','project_manager','159374');
+    const list=()=>page.evaluate(()=>window.__TAURI__.core.invoke('audit_list_users'));
+    const [owner,worker]=await list().then(users=>[users.find(u=>u.displayName==='Испытатель'),users.find(u=>u.displayName==='Руководитель QA')]);
+    const login=(userId,pass)=>page.evaluate(async({userId,pass})=>{
+      await window.__TAURI__.core.invoke('local_logout');
+      return window.__TAURI__.core.invoke('local_login',{userId,pin:pass});
+    },{userId,pass});
+    async function reloadActive(){
+      await page.reload();
+      await page.locator('#personalPinBtn').waitFor({state:'visible'});
+      await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
+    }
+    await login(worker.id,'159374');await reloadActive();
+    await page.locator('#personalPinBtn').click();
+    await page.locator('#currentPersonalPin').fill('159374');
+    await page.locator('#newPersonalPin').fill('573291');
+    await page.locator('#repeatPersonalPin').fill('573291');
+    await page.locator('#savePersonalPinBtn').click();
+    await page.locator('#personalPinModal').waitFor({state:'hidden'});
+    await assert.rejects(login(worker.id,'159374'));
+    await login(worker.id,'573291');await reloadActive();
+    await page.locator('#profilesBtn').click();
+    await page.locator('#createUserDetails').waitFor({state:'hidden'});
+    await assert.rejects(page.evaluate(({userId,pin})=>window.__TAURI__.core.invoke('audit_create_user',{input:{displayName:'Недопустимый QA',role:'project_manager',pin,adminUserId:userId,adminPin:pin}}),{userId:worker.id,pin:'573291'}));
+    await login(owner.id,pin);await reloadActive();
+    await page.locator('#profilesBtn').click();
+    await page.locator('[data-admin-user-edit="'+worker.id+'"]').click();
+    await page.locator('[data-user-action="delete"]').click();
+    await page.locator('[data-user-field="comment"]').fill('Проверка удаления');
+    await page.locator('[data-user-field="admin-pin"]').fill(pin);
+    await page.locator('[data-user-form="delete"] button[type=submit]').click();
+    await page.waitForFunction(()=>document.querySelector('#adminUserManagement .notice.ok')?.textContent.includes('Профиль удалён'));
+    await assert.rejects(login(worker.id,'573291'));
+    const removed=(await list()).find(u=>u.id===worker.id);
+    assert.ok(removed.deleted&&!removed.active&&removed.keyFingerprint===worker.keyFingerprint);
+    await login(owner.id,pin);await reloadActive();
+    await page.evaluate(()=>{document.querySelector('details.more-actions').open=true;document.querySelector('#demoBtn').click()});
+    await page.locator('#treeBody [data-stage-uid="d4"]').waitFor();
+    await page.locator('#hideDependentStages').check();
+    assert.equal(await page.locator('#treeBody [data-stage-uid="d4"]').count(),0);
+    assert.equal(await page.locator('#treeBody [data-stage-uid="d3"]').count(),1);
+    assert.equal(await page.locator('#treeBody tr.root').count(),1);
+    await page.locator('#ganttTab').click();
+    assert.ok(await page.locator('#ganttHideDependentStages').isChecked());
+    assert.doesNotMatch(await page.locator('#ganttChart').innerText(),/Блок управления/);
+    await page.locator('#ganttHideDependentStages').uncheck();
+    assert.match(await page.locator('#ganttChart').innerText(),/Блок управления/);
+    console.log('Native profiles, personal PIN, signed removal and dependent-stage visibility passed.');
+  }else{
+    const status=await page.evaluate(()=>window.__TAURI__.core.invoke('local_status'));
+    assert.equal(status.maximum,15);
+  }
   console.log('Packaged Windows UI passed: '+mode);
  }catch(e){
   if(fs.existsSync(report))console.error(fs.readFileSync(report,'utf8'));

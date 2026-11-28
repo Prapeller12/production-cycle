@@ -42,16 +42,24 @@ fn startup_failure(message:&str)->!{
 }
 
 fn main(){
+    let default_panic_hook=std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |error|{
+        if !infrastructure::startup::is_ready(){
+            let location=error.location().map(|loc|format!("{}:{}",loc.file(),loc.line())).unwrap_or_else(||"не определено".into());
+            startup_failure(&format!("Непредвиденный сбой при запуске. Место ошибки: {location}"));
+        }
+        default_panic_hook(error);
+    }));
     infrastructure::startup::start();
     match infrastructure::network::maybe_relaunch_network_client(){Ok(true)=>return,Ok(false)=>{},Err(_) if infrastructure::startup::cancelled()=>return,Err(e)=>startup_failure(&e)}
     infrastructure::startup::window_host();
     infrastructure::startup::update("Подготовка локального WebView2…");
     let paths=match Paths::load(){Ok(p)=>p,Err(e)=>startup_failure(&e)};
-    infrastructure::startup::update("Открытие локальной базы…");
+    infrastructure::startup::update("Подготовка подключения к базе…");
     let network=match NetworkRuntime::from_environment(paths.data.clone(),paths.recovery.clone()){Ok(value)=>value,Err(e)=>startup_failure(&e)};
     let local_db=paths.data.join("production-cycle.db");
-    infrastructure::startup::update("Ожидание парольной фразы хранилища");
     let setup=match network.needs_key_setup(&local_db){Ok(value)=>value,Err(e)=>startup_failure(&e)};
+    infrastructure::startup::update("Ожидание парольной фразы хранилища");
     if let Err(e)=vault::unlock(setup){startup_failure(&e)}
     infrastructure::startup::update("Проверка ключа и целостности базы…");
     if let Err(e)=network.prepare_local_database(&local_db){startup_failure(&e)}
@@ -87,11 +95,11 @@ fn main(){
             production::production_export_txt,production::production_get_management_report,
             audit::audit_list_users,audit::audit_authorize_admin,audit::audit_create_user,audit::audit_save_snapshot,
             audit::audit_list_events,audit::audit_verify_log,audit::audit_replace_dictionary_value,
-            audit::user_administration::audit_admin_update_user,audit::user_administration::audit_admin_user_statistics,
+            audit::user_administration::audit_admin_update_user,audit::user_administration::audit_admin_delete_user,audit::user_administration::audit_admin_user_statistics,
             backup::backup_list,backup::backup_create,backup::backup_restore,
             infrastructure::network::network_status,infrastructure::network::network_login,infrastructure::network::network_logout,
             infrastructure::network::network_save_draft,infrastructure::network::network_finish_eviction,
-            local_desktop::local_status,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
+            local_desktop::local_status,local_desktop::local_change_personal_pin,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
             db_exchange::exchange_export,db_exchange::exchange_preview,db_exchange::exchange_commit,db_exchange::exchange_notes,db_exchange::exchange_add_note,db_exchange::exchange_reviews,db_exchange::exchange_resolve,local_desktop::ui_claim_onboarding,local_desktop::save_excel_template,
             local_desktop::statistics_preferences_load,local_desktop::statistics_preferences_save,
             local_desktop::statistics_preferences_save_draft,local_desktop::statistics_preferences_clear_draft

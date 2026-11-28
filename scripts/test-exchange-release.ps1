@@ -3,6 +3,7 @@ $root=Join-Path $env:RUNNER_TEMP 'pc-exchange-bundle/ProductionCycleNetwork'
 # Run after creating the ZIP, so disposable profiles and test data cannot enter the release.
 $qa=Join-Path $env:RUNNER_TEMP 'pc-exchange-ui-results'
 New-Item $qa -ItemType Directory -Force | Out-Null
+& ./tests/startup-error-window.ps1 -Exe (Join-Path $root 'production-cycle.exe') -Work $qa
 npm ci --ignore-scripts --no-audit --no-fund
 if ($LASTEXITCODE) {throw 'UI test dependencies failed'}
 node tests/db-exchange-window.cjs $root offline $qa
