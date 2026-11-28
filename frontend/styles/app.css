@@ -136,3 +136,6 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
 .db-exchange details {padding:8px 0}
 .db-exchange summary {cursor:pointer}
 .db-exchange button {margin:3px}
+
+.hierarchy-switch{display:inline-flex;align-items:center;gap:6px;padding:4px 0;color:#3a4854;font-size:12px;white-space:nowrap;cursor:pointer}.hierarchy-switch input[type="checkbox"]{width:16px;height:16px;margin:0;accent-color:#245fae}
+#personalPinError:not(:empty){margin-top:8px;color:#a92122}

@@ -19,15 +19,20 @@ const run=async()=>{
   page=await until(()=>browser.contexts()[0]?.pages().find(x=>x.url().includes('production.localhost')||x.url().includes('production://localhost')),'native page');
   await page.waitForFunction(()=>window.ProductionDbExchange && window.__TAURI__?.core?.invoke);
   assert.equal(await page.evaluate(()=>Boolean(window.ProductionShared)),isShared);
-  await page.evaluate(async({pin,isShared})=>{
-    const call=(n,a)=>window.__TAURI__.core.invoke(n,a);
-    await call('local_login',{userId:null,pin:''});
-    const user=await call('audit_create_user',{input:{displayName:'Испытатель',pin,isAdmin:true}});
-    await call('local_logout');await call('local_login',{userId:user.id,pin});
-    if(!isShared){
+  await page.locator('#newAuditUserName').waitFor({state:'visible'});
+  await page.locator('#newAuditUserName').fill('Испытатель');
+  await page.locator('#newAuditUserPin').fill(pin);
+  await page.locator('#newAuditUserPinConfirm').fill(pin);
+  await page.locator('#createAuditUserBtn').click();
+  await page.locator('#personalPinBtn').waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#auditUserError .ok')?.textContent.includes('Испытатель'));
+  if(!isShared){
+    await page.evaluate(async pin=>{
+      const call=(n,a)=>window.__TAURI__.core.invoke(n,a);
+      const user=(await call('audit_list_users'))[0];
       await call('audit_save_snapshot',{snapshot:{project:{name:'Проверка обмена',orderNo:'005',initiator:'Цех',executor:'ОТК',enterprise:'Завод',start:'2026-12-01',deadline:'2026-12-31'},stages:[{uid:'ui-stage',seq:1,sort:1,parentUid:null,title:'Контроль',executor:'Сборка',addressees:'ОТК',start:'2026-12-01',deadline:'2026-12-15',status:'new',comment:''}],nextSeq:2},userId:user.id,pin,comment:'Испытание',evidence:null});
-    }
-  },{pin,isShared});
+    },pin);
+  }
   await page.reload();await page.waitForFunction(()=>window.ProductionDbExchange && document.querySelector('#importBtn') && !document.querySelector('#networkLoginModal')?.classList.contains('open'));
   // Dismiss the optional first-login guide if opened. Use the public menu event.
   await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
@@ -49,10 +54,7 @@ const run=async()=>{
     assert.notEqual(fs.readFileSync(path.join(root,'shared/database/production-cycle.db')).subarray(0,16).toString(),'SQLite format 3\0');
   }
   if(!isShared){
-    await page.locator('#xdbClose').count().then(async count=>{
-      if(count)await page.locator('#xdbClose').click();
-      else await page.locator('#exchangeDbModal [data-close="exchangeDbModal"]').first().click();
-    });
+    await page.locator('#exchangeDbModal [data-close="exchangeDbModal"]').first().click();
     await page.locator('#profilesBtn').click();
     await page.locator('#createUserDetails summary').click();
     async function create(name,role,newPin){

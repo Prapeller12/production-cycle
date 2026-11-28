@@ -394,11 +394,17 @@ impl NetworkRuntime {
     }
 
     fn remove_metadata_for_slot(&self,slot:usize)->Result<(),String>{
-        for (path,metadata) in self.session_metadata()?{if metadata.slot==slot{
-            fs::remove_file(path).map_err(|e|e.to_string())?;
-            let control=self.root()?.join("shared/control").join(format!("{}.evict",metadata.session_id));
-            match fs::remove_file(control){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.to_string())}
-        }}
+        for (path,meta) in self.session_metadata()?.into_iter().filter(|(_,meta)|meta.slot==slot){
+            self.remove_session_metadata(&path,&meta)?;
+        }
+        Ok(())
+    }
+
+    fn remove_session_metadata(&self,path:&Path,metadata:&SessionMetadata)->Result<(),String>{
+        let control=self.root()?.join("shared/control").join(format!("{}.evict",metadata.session_id));
+        for target in [path,control.as_path()]{
+            match fs::remove_file(target){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.to_string())}
+        }
         Ok(())
     }
 
@@ -442,6 +448,10 @@ impl NetworkRuntime {
     fn occupied_slots(&self)->Result<(usize,Vec<SessionMetadata>),String>{
         let _presence_guard=self.acquire_presence_lock()?;
         let sessions=self.root()?.join("shared/sessions");
+        let mut metadata_by_slot=vec![Vec::new();self.maximum+1];
+        for (path,metadata) in self.session_metadata()? {
+            metadata_by_slot[metadata.slot].push((path,metadata));
+        }
         let mut occupied=0;
         let mut active=Vec::new();
         for slot in 1..=self.maximum{
@@ -451,13 +461,14 @@ impl NetworkRuntime {
                 Ok(())=>{
                     // Keep the slot locked throughout cleanup, so a new login
                     // cannot publish metadata that this probe would remove.
-                    self.remove_metadata_for_slot(slot)?;
+                    for (path,meta) in &metadata_by_slot[slot] {
+                        self.remove_session_metadata(path,meta)?;
+                    }
                     FileExt::unlock(&file).map_err(|e|e.to_string())?;
                 }
                 Err(error) if error.raw_os_error()==fs2::lock_contended_error().raw_os_error()=>{
                     occupied+=1;
-                    if let Some((_,metadata))=self.session_metadata()?.into_iter()
-                        .filter(|(_,metadata)|metadata.slot==slot)
+                    if let Some((_,metadata))=metadata_by_slot[slot].drain(..)
                         .max_by(|(_,a),(_,b)|a.started_at.cmp(&b.started_at)){
                         active.push(metadata);
                     }
