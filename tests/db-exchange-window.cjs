@@ -17,6 +17,10 @@ const run=async()=>{
   await until(async()=>{try{return (await fetch('http://127.0.0.1:'+p+'/json/version',{signal:AbortSignal.timeout(1000)})).ok}catch{return false}},'WebView2 port');console.log('Packaged WebView connected: '+mode);
   browser=await chromium.connectOverCDP('http://127.0.0.1:'+p);
   page=await until(()=>browser.contexts()[0]?.pages().find(x=>x.url().includes('production.localhost')||x.url().includes('production://localhost')),'native page');
+  // First login opens an asynchronous onboarding modal for each new profile.
+  await page.addLocatorHandler(page.locator('#onboardingModal.open'), async modal=>{
+    await modal.locator('[data-close="onboardingModal"]').first().click({force:true});
+  });
   await page.waitForFunction(()=>window.ProductionDbExchange && window.__TAURI__?.core?.invoke);
   assert.equal(await page.evaluate(()=>Boolean(window.ProductionShared)),isShared);
   await page.locator('#newAuditUserName').waitFor({state:'visible'});
