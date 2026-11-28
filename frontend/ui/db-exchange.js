@@ -64,7 +64,9 @@
     if(res.legacy||res.keys.length){for(const k of res.keys)box.append(el('pre',k.name+' · SHA-256 открытого ключа\n'+k.fingerprint));
       const l=el('label');l.className='checkline';const ck=el('input');ck.type='checkbox';ck.dataset.trust='1';l.append(ck,document.createTextNode(res.legacy?'Происхождение старой базы проверено.':'Я сверил отпечатки новых ключей с отправителем.'));box.append(l)}
     for(const p of res.projects){const l=el('label',p.name+' · заказ '+p.order+' · этапов '+p.stages);const s=el('select');s.dataset.guid=p.guid;
-      s.append(new Option('Пропустить',-1));if(p.target==null){s.append(new Option('Создать самостоятельный проект',0));for(const a of catalog)s.append(new Option(a.name+' · '+a.orderNo+' · № '+a.projectId,a.projectId));s.value='-1'}
+      s.append(new Option('Пропустить',-1));
+      if(p.removed){s.disabled=true;s.value='-1';l.append(el('span','Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}
+      if(p.target==null){s.append(new Option('Создать самостоятельный проект',0));for(const a of catalog)s.append(new Option(a.name+' · '+a.orderNo+' · № '+a.projectId,a.projectId));s.value='-1'}
       else{s.append(new Option('Обновить связанный проект № '+p.target,p.target));s.value=String(p.target)}
       const stages=el('div');s.onchange=()=>{invalidate();if(res.legacy)legacyStages(p,s,stages).catch(e=>status(String(e)))};l.append(s);box.append(l,stages)}
     $('Plan').hidden=false;

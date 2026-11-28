@@ -9,7 +9,7 @@ use tauri::State;
 use crate::infrastructure::network::NetworkRuntime;
 
 const MIGRATION: &str = include_str!("../../migrations/001_production_cycle.sql");
-pub(crate) const SCHEMA_VERSION: i64 = if cfg!(feature="server"){5}else{7};
+pub(crate) const SCHEMA_VERSION: i64 = if cfg!(feature="server"){5}else{8};
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 pub const OUT_HEADER: [&str; 9] = [
@@ -198,7 +198,7 @@ fn allow_duplicate_orders(conn:&Connection)->Result<()>{
 fn table_exists(conn:&Connection,name:&str)->Result<bool>{
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[name],|row|row.get(0))?)
 }
-fn table_has_column(conn:&Connection,table:&str,column:&str)->Result<bool>{
+pub(crate) fn table_has_column(conn:&Connection,table:&str,column:&str)->Result<bool>{
     if !table_exists(conn,table)?{return Ok(false)}
     let quoted=table.replace('"',"\"\"");
     let mut stmt=conn.prepare(&format!("PRAGMA table_info(\"{quoted}\")"))?;
@@ -210,6 +210,7 @@ fn schema_needs_migration(conn:&Connection)->Result<bool>{
     let version:i64=conn.query_row("PRAGMA user_version",[],|row|row.get(0))?;
     Ok(version<SCHEMA_VERSION
         || !table_has_column(conn,"production_cycle","topic")?
+        || !table_has_column(conn,"production_cycle","deleted_at")?
         || !table_has_column(conn,"production_stage","comment")?
         || !table_has_column(conn,"audit_event","changes_json")?
         || has_unique_order_index(conn)?)
@@ -230,6 +231,9 @@ pub(crate) fn initialize_schema(conn:&Connection)->Result<()> {
     allow_duplicate_orders(conn)?;
     if !table_has_column(conn, "production_cycle", "topic")? {
         conn.execute_batch("ALTER TABLE production_cycle ADD COLUMN topic TEXT NOT NULL DEFAULT ''")?;
+    }
+    if !table_has_column(conn, "production_cycle", "deleted_at")? {
+        conn.execute_batch("ALTER TABLE production_cycle ADD COLUMN deleted_at TEXT NULL")?;
     }
     crate::audit::initialize_audit_schema(conn).map_err(ProductionError::Validation)?;
     #[cfg(not(feature="server"))]
@@ -300,7 +304,7 @@ impl ProductionDb {
         let mut stmt=conn.prepare(
             "SELECT c.id,c.order_no,c.name,c.enterprise,c.deadline,c.updated_at,COUNT(s.id),COALESCE(SUM(CASE WHEN s.status='done' THEN 1 ELSE 0 END),0),c.topic \
              FROM production_cycle c LEFT JOIN production_stage s ON s.cycle_id=c.id \
-             GROUP BY c.id ORDER BY c.updated_at DESC,c.order_no"
+             WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.updated_at DESC,c.order_no"
         )?;
         let rows=stmt.query_map([],|r|{
             let stage_count:i64=r.get(6)?;let done_count:i64=r.get(7)?;
@@ -313,7 +317,7 @@ impl ProductionDb {
         let conn=self.conn.lock().map_err(|_|ProductionError::Validation("База данных занята".into()))?;
         let mut stmt=conn.prepare(
             "SELECT c.id,c.order_no,c.name,s.uid,s.reg_number,s.title,s.executor,s.start_date,s.deadline,s.status \
-             FROM production_stage s JOIN production_cycle c ON c.id=s.cycle_id WHERE s.status<>'done'"
+             FROM production_stage s JOIN production_cycle c ON c.id=s.cycle_id WHERE c.deleted_at IS NULL AND s.status<>'done'"
         )?;
         let rows=stmt.query_map([],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?,row.get::<_,String>(7)?,row.get::<_,String>(8)?,row.get::<_,String>(9)?)))?;
         let mut items=Vec::new();
@@ -331,11 +335,11 @@ impl ProductionDb {
     pub fn list_dictionary(&self,kind:DictionaryKind)->Result<Vec<DictionaryEntry>>{
         let conn=self.conn.lock().map_err(|_|ProductionError::Validation("База данных занята".into()))?;
         let sql=match kind{
-            DictionaryKind::Enterprise=>"SELECT value,COUNT(*),COUNT(DISTINCT cycle_id) FROM (SELECT id cycle_id,enterprise value FROM production_cycle UNION ALL SELECT cycle_id,addressees FROM production_stage) WHERE TRIM(value)<>'' GROUP BY value ORDER BY value",
-            DictionaryKind::Executor=>"SELECT value,COUNT(*),COUNT(DISTINCT cycle_id) FROM (SELECT id cycle_id,executor value FROM production_cycle UNION ALL SELECT cycle_id,executor FROM production_stage) WHERE TRIM(value)<>'' GROUP BY value ORDER BY value",
-            DictionaryKind::Initiator=>"SELECT initiator,COUNT(*),COUNT(*) FROM production_cycle WHERE TRIM(initiator)<>'' GROUP BY initiator ORDER BY initiator",
-            DictionaryKind::ProjectName=>"SELECT name,COUNT(*),COUNT(*) FROM production_cycle WHERE TRIM(name)<>'' GROUP BY name ORDER BY name",
-            DictionaryKind::StageTitle=>"SELECT title,COUNT(*),COUNT(DISTINCT cycle_id) FROM production_stage WHERE TRIM(title)<>'' GROUP BY title ORDER BY title",
+            DictionaryKind::Enterprise=>"SELECT value,COUNT(*),COUNT(DISTINCT cycle_id) FROM (SELECT id cycle_id,enterprise value FROM production_cycle WHERE deleted_at IS NULL UNION ALL SELECT s.cycle_id,s.addressees FROM production_stage s JOIN production_cycle c ON c.id=s.cycle_id WHERE c.deleted_at IS NULL) WHERE TRIM(value)<>'' GROUP BY value ORDER BY value",
+            DictionaryKind::Executor=>"SELECT value,COUNT(*),COUNT(DISTINCT cycle_id) FROM (SELECT id cycle_id,executor value FROM production_cycle WHERE deleted_at IS NULL UNION ALL SELECT s.cycle_id,s.executor FROM production_stage s JOIN production_cycle c ON c.id=s.cycle_id WHERE c.deleted_at IS NULL) WHERE TRIM(value)<>'' GROUP BY value ORDER BY value",
+            DictionaryKind::Initiator=>"SELECT initiator,COUNT(*),COUNT(*) FROM production_cycle WHERE deleted_at IS NULL AND TRIM(initiator)<>'' GROUP BY initiator ORDER BY initiator",
+            DictionaryKind::ProjectName=>"SELECT name,COUNT(*),COUNT(*) FROM production_cycle WHERE deleted_at IS NULL AND TRIM(name)<>'' GROUP BY name ORDER BY name",
+            DictionaryKind::StageTitle=>"SELECT s.title,COUNT(*),COUNT(DISTINCT s.cycle_id) FROM production_stage s JOIN production_cycle c ON c.id=s.cycle_id WHERE c.deleted_at IS NULL AND TRIM(s.title)<>'' GROUP BY title ORDER BY title",
         };
         let mut stmt=conn.prepare(sql)?;let rows=stmt.query_map([],|r|Ok(DictionaryEntry{value:r.get(0)?,usage_count:r.get::<_,i64>(1)? as usize,project_count:r.get::<_,i64>(2)? as usize}))?;
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(ProductionError::from)
@@ -347,11 +351,11 @@ impl ProductionDb {
         if from==to{return Err(ProductionError::Validation("Новое наименование совпадает с текущим.".into()));}
         let mut conn=self.conn.lock().map_err(|_|ProductionError::Validation("База данных занята".into()))?;let tx=conn.transaction()?;let now=Local::now().to_rfc3339();
         let (project_sql,stage_sql,touch_sql)=match kind{
-            DictionaryKind::Enterprise=>(Some("UPDATE production_cycle SET enterprise=?1,updated_at=?3 WHERE enterprise=?2"),Some("UPDATE production_stage SET addressees=?1,updated_at=?3 WHERE addressees=?2"),Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE addressees=?2)")),
-            DictionaryKind::Executor=>(Some("UPDATE production_cycle SET executor=?1,updated_at=?3 WHERE executor=?2"),Some("UPDATE production_stage SET executor=?1,updated_at=?3 WHERE executor=?2"),Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE executor=?2)")),
-            DictionaryKind::Initiator=>(Some("UPDATE production_cycle SET initiator=?1,updated_at=?3 WHERE initiator=?2"),None,None),
-            DictionaryKind::ProjectName=>(Some("UPDATE production_cycle SET name=?1,updated_at=?3 WHERE name=?2"),None,None),
-            DictionaryKind::StageTitle=>(None,Some("UPDATE production_stage SET title=?1,updated_at=?3 WHERE title=?2"),Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE title=?2)")),
+            DictionaryKind::Enterprise=>(Some("UPDATE production_cycle SET enterprise=?1,updated_at=?3 WHERE deleted_at IS NULL AND enterprise=?2"),Some("UPDATE production_stage SET addressees=?1,updated_at=?3 WHERE addressees=?2 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)"),Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE addressees=?2)")),
+            DictionaryKind::Executor=>(Some("UPDATE production_cycle SET executor=?1,updated_at=?3 WHERE deleted_at IS NULL AND executor=?2"),Some("UPDATE production_stage SET executor=?1,updated_at=?3 WHERE deleted_at IS NULL AND executor=?2"),Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE executor=?2)")),
+            DictionaryKind::Initiator=>(Some("UPDATE production_cycle SET initiator=?1,updated_at=?3 WHERE deleted_at IS NULL AND initiator=?2"),None,None),
+            DictionaryKind::ProjectName=>(Some("UPDATE production_cycle SET name=?1,updated_at=?3 WHERE deleted_at IS NULL AND name=?2"),None,None),
+            DictionaryKind::StageTitle=>(None,Some("UPDATE production_stage SET title=?1,updated_at=?3 WHERE title=?2 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)"),Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE title=?2)")),
         };
         if let Some(sql)=stage_sql{if let Some(touch)=touch_sql{tx.execute(touch,params![now,from])?;}let stage_rows=tx.execute(sql,params![to,from,now])?;let project_rows=if let Some(sql)=project_sql{tx.execute(sql,params![to,from,now])?}else{0};tx.commit()?;return Ok(DictionaryReplaceResult{affected_project_rows:project_rows,affected_stage_rows:stage_rows});}
         let project_rows=if let Some(sql)=project_sql{tx.execute(sql,params![to,from,now])?}else{0};tx.commit()?;Ok(DictionaryReplaceResult{affected_project_rows:project_rows,affected_stage_rows:0})
@@ -441,16 +445,25 @@ pub fn build_report(snapshot:&ProductionSnapshot,today:NaiveDate)->Result<Produc
 pub(crate) fn save_snapshot_tx(tx:&Transaction<'_>,snapshot:&ProductionSnapshot)->Result<i64> {
     validate_snapshot_revision(tx,snapshot)?;
     let now=Local::now().to_rfc3339();
-    let cycle_id=if let Some(id)=snapshot.database_id{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM production_cycle WHERE id=?1)",[id],|r|r.get(0))?;if !exists{return Err(ProductionError::Validation("Сохраняемый проект больше не найден в базе данных.".into()))}tx.execute("UPDATE production_cycle SET order_no=?1,root_reg_number=?1,name=?2,initiator=?3,executor=?4,enterprise=?5,start_date=?6,deadline=?7,updated_at=?8,topic=?10 WHERE id=?9",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,id,snapshot.project.topic.trim()])?;tx.execute("DELETE FROM production_stage WHERE cycle_id=?1",[id])?;id}else{tx.execute("INSERT INTO production_cycle(order_no,root_reg_number,name,initiator,executor,enterprise,start_date,deadline,created_at,updated_at,topic) VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,snapshot.project.topic.trim()])?;tx.last_insert_rowid()};
+    let cycle_id=if let Some(id)=snapshot.database_id{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM production_cycle WHERE id=?1 AND deleted_at IS NULL)",[id],|r|r.get(0))?;if !exists{return Err(ProductionError::Validation("Проект удалён или больше не найден в базе данных.".into()))}tx.execute("UPDATE production_cycle SET order_no=?1,root_reg_number=?1,name=?2,initiator=?3,executor=?4,enterprise=?5,start_date=?6,deadline=?7,updated_at=?8,topic=?10 WHERE id=?9",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,id,snapshot.project.topic.trim()])?;tx.execute("DELETE FROM production_stage WHERE cycle_id=?1",[id])?;id}else{tx.execute("INSERT INTO production_cycle(order_no,root_reg_number,name,initiator,executor,enterprise,start_date,deadline,created_at,updated_at,topic) VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,snapshot.project.topic.trim()])?;tx.last_insert_rowid()};
     let mut id_by_uid=HashMap::<String,i64>::new();
     for (s,_) in preorder(&snapshot.stages){let parent_id=s.parent_uid.as_ref().and_then(|u|id_by_uid.get(u)).copied();tx.execute("INSERT INTO production_stage(cycle_id,uid,seq,reg_number,parent_stage_id,sort_order,title,executor,addressees,start_date,deadline,status,comment,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",params![cycle_id,s.uid,s.seq,stage_reg(&snapshot.project.order_no,s.seq),parent_id,s.sort,clean(&s.title),clean(&s.executor),clean(&s.addressees),s.start,s.deadline,s.status.as_str(),clean(&s.comment),now])?;id_by_uid.insert(s.uid,tx.last_insert_rowid());}
     Ok(cycle_id)
 }
 
 fn load_snapshot_conn(conn:&Connection,order_no:&str)->Result<Option<ProductionSnapshot>>{
-    let id=conn.query_row("SELECT id FROM production_cycle WHERE order_no=?1 ORDER BY updated_at DESC,id DESC LIMIT 1",[clean(order_no)],|r|r.get(0)).optional()?;match id{Some(id)=>load_snapshot_by_id_conn(conn,id),None=>Ok(None)}
+    let id=conn.query_row("SELECT id FROM production_cycle WHERE order_no=?1 AND deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT 1",[clean(order_no)],|r|r.get(0)).optional()?;match id{Some(id)=>load_snapshot_by_id_conn(conn,id),None=>Ok(None)}
+}
+// Raw imports can come from versions before there was a deletion marker.
+pub(crate) fn project_is_deleted(conn:&Connection,project_id:i64)->Result<bool>{
+    if !table_has_column(conn,"production_cycle","deleted_at")? { return Ok(false); }
+    Ok(conn.query_row("SELECT deleted_at IS NOT NULL FROM production_cycle WHERE id=?1",[project_id],|row|row.get(0)).optional()?.unwrap_or(false))
 }
 pub(crate) fn load_snapshot_by_id_conn(conn:&Connection,project_id:i64)->Result<Option<ProductionSnapshot>>{
+    if project_is_deleted(conn,project_id)? {return Ok(None);}
+    load_snapshot_for_audit(conn,project_id)
+}
+pub(crate) fn load_snapshot_for_audit(conn:&Connection,project_id:i64)->Result<Option<ProductionSnapshot>>{
     let project_sql=if table_has_column(conn,"production_cycle","topic")?{"SELECT id,name,order_no,initiator,executor,enterprise,start_date,deadline,topic FROM production_cycle WHERE id=?1"}else{"SELECT id,name,order_no,initiator,executor,enterprise,start_date,deadline,'' FROM production_cycle WHERE id=?1"};
     let project=conn.query_row(project_sql,[project_id],|r|Ok((r.get::<_,i64>(0)?,ProductionProjectInput{topic:r.get(8)?,name:r.get(1)?,order_no:r.get(2)?,initiator:r.get(3)?,executor:r.get(4)?,enterprise:r.get(5)?,start:r.get(6)?,deadline:r.get(7)?}))).optional()?;let Some((cycle_id,project))=project else{return Ok(None)};
     let stage_sql=if table_has_column(conn,"production_stage","comment")?{"SELECT id,uid,seq,sort_order,parent_stage_id,title,executor,addressees,start_date,deadline,status,comment FROM production_stage WHERE cycle_id=?1 ORDER BY seq"}else{"SELECT id,uid,seq,sort_order,parent_stage_id,title,executor,addressees,start_date,deadline,status,'' FROM production_stage WHERE cycle_id=?1 ORDER BY seq"};
@@ -470,7 +483,7 @@ fn snapshot_revision(snapshot:&ProductionSnapshot)->Result<String>{
 
 pub(crate) fn validate_snapshot_revision(conn:&Connection,snapshot:&ProductionSnapshot)->Result<()>{
     let Some(project_id)=snapshot.database_id else{return Ok(())};
-    let current=load_snapshot_by_id_conn(conn,project_id)?.ok_or_else(||ProductionError::Validation("Сохраняемый проект больше не найден в базе данных.".into()))?;
+    let current=load_snapshot_by_id_conn(conn,project_id)?.ok_or_else(||ProductionError::Validation("Проект удалён или больше не найден в базе данных.".into()))?;
     if snapshot.base_revision.as_deref()!=current.base_revision.as_deref(){
         return Err(ProductionError::Validation("Проект изменён другим пользователем или восстановлен из резервной копии. Ваши изменения не записаны. Сохраните текущий черновик и повторно откройте актуальную версию проекта перед сохранением.".into()))
     }

@@ -69,6 +69,9 @@
     if(!native())throw Error('Управление пользователями доступно в Windows-приложении.');
     return invoke('audit_admin_update_user',{input});
   }
+  async function deleteProject(projectId,revision,pin){
+    return invoke('audit_delete_project',{projectId:Number(projectId),revision,pin});
+  }
   async function deleteAuditUser(input){
     return invoke('audit_admin_delete_user',{input});
   }
@@ -196,5 +199,5 @@
   async function saveStatisticsPreferences(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save',{settings,expectedRevision,ownerToken});}
   async function saveStatisticsPreferencesDraft(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save_draft',{settings,expectedRevision,ownerToken});}
   async function clearStatisticsPreferencesDraft(ownerToken){return invoke('statistics_preferences_clear_draft',{ownerToken});}
-  Production.backend=Object.freeze({loadStatisticsPreferences,saveStatisticsPreferences,saveStatisticsPreferencesDraft,clearStatisticsPreferencesDraft,saveStatisticsFile,printStatistics,native,toSnapshot,fromSnapshot,validate,save,saveSigned,listAuditUsers,createAuditUser,authorizeAdmin,updateAuditUser,deleteAuditUser,changePersonalPin,auditUserStatistics,listAuditEvents,verifyAuditLog,load,loadById,listProjects,listDeadlineControl,listBackups,createBackup,restoreBackup,networkStatus,networkLogin,networkLogout,networkSaveDraft,networkFinishEviction,listDictionary,replaceDictionaryValue,exportPair,report,excelTemplate,importExcel,claimOnboarding});
+  Production.backend=Object.freeze({loadStatisticsPreferences,saveStatisticsPreferences,saveStatisticsPreferencesDraft,clearStatisticsPreferencesDraft,saveStatisticsFile,printStatistics,native,toSnapshot,fromSnapshot,validate,save,saveSigned,listAuditUsers,createAuditUser,authorizeAdmin,updateAuditUser,deleteProject,deleteAuditUser,changePersonalPin,auditUserStatistics,listAuditEvents,verifyAuditLog,load,loadById,listProjects,listDeadlineControl,listBackups,createBackup,restoreBackup,networkStatus,networkLogin,networkLogout,networkSaveDraft,networkFinishEviction,listDictionary,replaceDictionaryValue,exportPair,report,excelTemplate,importExcel,claimOnboarding});
 })();

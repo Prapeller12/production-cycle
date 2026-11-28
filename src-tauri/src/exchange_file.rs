@@ -1,6 +1,6 @@
 use crate::{
     exchange_core::*,
-    production::{load_snapshot_by_id_conn, SCHEMA_VERSION},
+    production::{load_snapshot_by_id_conn, table_has_column, SCHEMA_VERSION},
     vault,
 };
 use rusqlite::{params, Connection, OpenFlags};
@@ -49,8 +49,11 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
     if v > SCHEMA_VERSION {
         return Err("База создана более новой версией программы.".into());
     }
+    let sql=if table_has_column(c,"production_cycle","deleted_at").map_err(err)? {
+        "SELECT id FROM production_cycle WHERE deleted_at IS NULL ORDER BY id LIMIT 1001"
+    }else{"SELECT id FROM production_cycle ORDER BY id LIMIT 1001"};
     let mut s = c
-        .prepare("SELECT id FROM production_cycle ORDER BY id LIMIT 1001")
+        .prepare(sql)
         .map_err(err)?;
     let ids = s
         .query_map([], |r| r.get::<_, i64>(0))

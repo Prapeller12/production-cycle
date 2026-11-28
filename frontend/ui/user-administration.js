@@ -2,7 +2,7 @@
  'use strict';
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const role=value=>({admin:'Администратор',reviewer:'Проверяющий',project_manager:'Руководитель проекта'}[value]||value);
- const event=value=>({project_created:'Создан проект',project_changed:'Изменён проект',project_saved:'Сохранён проект',stage_completed:'Подтверждено выполнение',dictionary_replaced:'Изменён справочник'}[value]||value);
+ const event=value=>({project_created:'Создан проект',project_deleted:'Проект удалён',project_changed:'Изменён проект',project_saved:'Сохранён проект',stage_completed:'Подтверждено выполнение',dictionary_replaced:'Изменён справочник'}[value]||value);
  const date=value=>{if(!value)return 'Пока нет записей';const m=String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/);return m?m[3]+'.'+m[2]+'.'+m[1]+' '+m[4]+' '+(m[5]==='Z'?'UTC':m[5]):String(value);};
  const stateOf=user=>({displayName:user.displayName,role:user.role,active:user.active,deleted:Boolean(user.deleted),keyFingerprint:user.keyFingerprint});
  function create(options){

@@ -122,6 +122,32 @@ const run=async()=>{
   }else{
     const status=await page.evaluate(()=>window.__TAURI__.core.invoke('local_status'));
     assert.equal(status.maximum,15);
+    await page.locator('#exchangeDbModal [data-close="exchangeDbModal"]').first().click();
+    await page.locator('#loadJsonBtn').click();
+    const row=page.locator('[data-open-project-id]').first();
+    const id=Number(await row.getAttribute('data-open-project-id'));
+    await row.click();
+    await page.locator('#projectsModal').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#projectName').inputValue(),'Проверка обмена');
+    await page.locator('#loadJsonBtn').click();
+    await page.locator('[data-delete-project-id="'+id+'"]').click();
+    const deletion=page.locator('[data-project-delete-form]');
+    await deletion.locator('input[name=pin]').fill('000000');
+    await deletion.locator('button[type=submit]').click();
+    await page.locator('#catalogNotice.err').waitFor();
+    await deletion.locator('input[name=pin]').fill(pin);
+    await deletion.locator('button[type=submit]').click();
+    await page.waitForFunction(()=>document.querySelector('#catalogNotice.ok')?.textContent.includes('удалён'));
+    assert.equal(await page.locator('[data-open-project-id="'+id+'"]').count(),0);
+    assert.equal(await page.locator('#projectName').inputValue(),'');
+    const audit=await page.evaluate(async id=>{
+      const api=window.__TAURI__.core;
+      return {project:await api.invoke('production_load_snapshot_by_id',{projectId:id}),events:await api.invoke('audit_list_events',{projectId:id})};
+    },id);
+    assert.equal(audit.project,null);
+    assert.equal(audit.events[0].eventType,'project_deleted');
+    assert.ok(audit.events.some(e=>e.eventType==='database_exchange'));
+    console.log('Native administrator deleted an open project without completing its stages; audit retained.');
   }
   console.log('Packaged Windows UI passed: '+mode);
  }catch(e){

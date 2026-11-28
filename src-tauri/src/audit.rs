@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::infrastructure::network::NetworkRuntime;
 
 use crate::production::{
-    load_snapshot_by_id_conn, save_snapshot_tx, validate_snapshot, validate_snapshot_revision, DictionaryKind,
+    load_snapshot_by_id_conn, load_snapshot_for_audit, project_is_deleted, save_snapshot_tx, validate_snapshot, validate_snapshot_revision, DictionaryKind,
     DictionaryReplaceResult, ProductionDb, ProductionReport, ProductionSnapshot, StageStatus,
 };
 
@@ -170,6 +170,14 @@ pub struct SignedSaveResult {
     pub change_event_id: String,
     pub completion_event_ids: Vec<String>,
     pub backup: Option<crate::backup::BackupSummary>,
+    pub backup_warning: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDeletionResult {
+    pub project_id: i64,
+    pub event_id: String,
     pub backup_warning: Option<String>,
 }
 
@@ -816,6 +824,26 @@ impl ProductionDb {
         Ok(SignedSaveResult { project_id, base_revision, change_event_id, completion_event_ids, backup, backup_warning })
     }
 
+    pub fn delete_project_signed(&self,project_id:i64,revision:&str,admin_id:i64,pin:&str)->Result<ProjectDeletionResult,String>{
+        let mut conn=self.conn.lock().map_err(|_|"База данных занята")?;
+        let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let (admin,key)=authenticate(&tx,admin_id,pin,RoleRequirement::Admin)?;
+        let project=load_snapshot_by_id_conn(&tx,project_id).map_err(|e|e.to_string())?
+            .ok_or("Проект уже удалён или не найден.")?;
+        if project.base_revision.as_deref()!=Some(revision){
+            return Err("Проект изменился после открытия подтверждения. Отмените операцию и снова нажмите «Удалить проект».".into());
+        }
+        let now=Local::now().to_rfc3339();
+        tx.execute("UPDATE production_cycle SET deleted_at=?1 WHERE id=?2 AND deleted_at IS NULL",params![now,project_id]).map_err(|e|e.to_string())?;
+        let change=AuditChange{entity:"Проект".into(),entity_id:Some(project_id.to_string()),field:"Доступность проекта".into(),before:"В работе с проектом".into(),after:"Удалён из рабочего списка".into()};
+        let event_id=append_event(&tx,&admin,&key,project_id,None,None,"project_deleted",
+            "Проект удалён администратором без изменения статусов этапов.",None,None,&[change],&snapshot_hash(&project)?)?;
+        tx.commit().map_err(|e|e.to_string())?;
+        drop(conn);
+        let backup_warning=self.create_backup("auto-save").err().map(|e|format!("Проект удалён, но резервную копию создать не удалось: {e}"));
+        Ok(ProjectDeletionResult{project_id,event_id,backup_warning})
+    }
+
     pub fn list_audit_events(
         &self,
         project_id: Option<i64>,
@@ -857,7 +885,7 @@ impl ProductionDb {
         let mut stmt = conn.prepare("SELECT seq,project_id,event_id,stage_uid,stage_reg_number,event_type,actor_user_id,actor_name,key_fingerprint,comment,evidence_type,evidence_reference,changes_json,snapshot_hash,previous_hash,event_hash,payload_json,signature,public_key,created_at FROM audit_event WHERE (?1 IS NULL OR project_id=?1) ORDER BY project_id,seq").map_err(|e| e.to_string())?;
         let events = stmt.query_map(params![project_id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<String>>(4)?,row.get::<_,String>(5)?,row.get::<_,i64>(6)?,row.get::<_,String>(7)?,row.get::<_,String>(8)?,row.get::<_,String>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,String>(12)?,row.get::<_,String>(13)?,row.get::<_,String>(14)?,row.get::<_,String>(15)?,row.get::<_,String>(16)?,row.get::<_,String>(17)?,row.get::<_,String>(18)?,row.get::<_,String>(19)?))).map_err(|e| e.to_string())?.collect::<std::result::Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
         let mut previous_by_project = HashMap::<i64, String>::new();
-        let mut snapshot_by_project = HashMap::<i64, String>::new();
+        let mut snapshot_by_project = HashMap::<i64, (String,bool)>::new();
         let mut valid_events = 0usize;
         let mut errors = Vec::new();
         for (seq,pid,event_id,stage_uid,stage_reg_number,event_type,actor_user_id,actor_name,key_fingerprint,comment,evidence_type,evidence_reference,changes_json,snapshot_hash,previous_hash,event_hash,payload_json,signature,public_key,created_at) in &events {
@@ -877,10 +905,13 @@ impl ProductionDb {
             }
             if event_errors.is_empty() { valid_events += 1; } else { errors.push(format!("Событие #{seq} {event_id}: {}.", event_errors.join(", "))); }
             previous_by_project.insert(*pid, event_hash.clone());
-            snapshot_by_project.insert(*pid, snapshot_hash.clone());
+            snapshot_by_project.insert(*pid, (snapshot_hash.clone(),event_type=="project_deleted"));
         }
-        for (pid, expected_snapshot_hash) in snapshot_by_project {
-            match load_snapshot_by_id_conn(&conn,pid).map_err(|e|e.to_string())? {
+        for (pid, (expected_snapshot_hash,signed_deletion)) in snapshot_by_project {
+            if project_is_deleted(&conn,pid).map_err(|e|e.to_string())?!=signed_deletion {
+                errors.push(format!("Проект {pid}: отметка удаления не совпадает с подписанным журналом."));
+            }
+            match load_snapshot_for_audit(&conn,pid).map_err(|e|e.to_string())? {
                 Some(snapshot) if snapshot_hash(&snapshot)?==expected_snapshot_hash => {},
                 Some(_) => errors.push(format!("Проект {pid}: текущее содержимое базы не совпадает с последним подписанным состоянием.")),
                 None => errors.push(format!("Проект {pid}: подписанный проект удалён из базы данных.")),
@@ -918,11 +949,11 @@ impl ProductionDb {
         let mut conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
         let (user, signing_key) = authenticate(&conn, user_id, pin, RoleRequirement::Reviewer)?;
         let project_query = match kind {
-            DictionaryKind::Enterprise => "SELECT id FROM production_cycle WHERE enterprise=?1 UNION SELECT cycle_id FROM production_stage WHERE addressees=?1",
-            DictionaryKind::Executor => "SELECT id FROM production_cycle WHERE executor=?1 UNION SELECT cycle_id FROM production_stage WHERE executor=?1",
-            DictionaryKind::Initiator => "SELECT id FROM production_cycle WHERE initiator=?1",
-            DictionaryKind::ProjectName => "SELECT id FROM production_cycle WHERE name=?1",
-            DictionaryKind::StageTitle => "SELECT cycle_id FROM production_stage WHERE title=?1",
+            DictionaryKind::Enterprise => "SELECT id FROM production_cycle WHERE deleted_at IS NULL AND enterprise=?1 UNION SELECT cycle_id FROM production_stage WHERE addressees=?1 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)",
+            DictionaryKind::Executor => "SELECT id FROM production_cycle WHERE deleted_at IS NULL AND executor=?1 UNION SELECT cycle_id FROM production_stage WHERE executor=?1 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)",
+            DictionaryKind::Initiator => "SELECT id FROM production_cycle WHERE deleted_at IS NULL AND initiator=?1",
+            DictionaryKind::ProjectName => "SELECT id FROM production_cycle WHERE deleted_at IS NULL AND name=?1",
+            DictionaryKind::StageTitle => "SELECT cycle_id FROM production_stage WHERE title=?1 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)",
         };
         let project_ids = {
             let mut stmt = conn.prepare(project_query).map_err(|e| e.to_string())?;
@@ -938,11 +969,11 @@ impl ProductionDb {
         let now = Local::now().to_rfc3339();
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let (project_sql, stage_sql, touch_sql) = match kind {
-            DictionaryKind::Enterprise => (Some("UPDATE production_cycle SET enterprise=?1,updated_at=?3 WHERE enterprise=?2"), Some("UPDATE production_stage SET addressees=?1,updated_at=?3 WHERE addressees=?2"), Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE addressees=?2)")),
-            DictionaryKind::Executor => (Some("UPDATE production_cycle SET executor=?1,updated_at=?3 WHERE executor=?2"), Some("UPDATE production_stage SET executor=?1,updated_at=?3 WHERE executor=?2"), Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE executor=?2)")),
-            DictionaryKind::Initiator => (Some("UPDATE production_cycle SET initiator=?1,updated_at=?3 WHERE initiator=?2"), None, None),
-            DictionaryKind::ProjectName => (Some("UPDATE production_cycle SET name=?1,updated_at=?3 WHERE name=?2"), None, None),
-            DictionaryKind::StageTitle => (None, Some("UPDATE production_stage SET title=?1,updated_at=?3 WHERE title=?2"), Some("UPDATE production_cycle SET updated_at=?1 WHERE id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE title=?2)")),
+            DictionaryKind::Enterprise => (Some("UPDATE production_cycle SET enterprise=?1,updated_at=?3 WHERE deleted_at IS NULL AND enterprise=?2"), Some("UPDATE production_stage SET addressees=?1,updated_at=?3 WHERE addressees=?2 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)"), Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE addressees=?2)")),
+            DictionaryKind::Executor => (Some("UPDATE production_cycle SET executor=?1,updated_at=?3 WHERE deleted_at IS NULL AND executor=?2"), Some("UPDATE production_stage SET executor=?1,updated_at=?3 WHERE deleted_at IS NULL AND executor=?2"), Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE executor=?2)")),
+            DictionaryKind::Initiator => (Some("UPDATE production_cycle SET initiator=?1,updated_at=?3 WHERE deleted_at IS NULL AND initiator=?2"), None, None),
+            DictionaryKind::ProjectName => (Some("UPDATE production_cycle SET name=?1,updated_at=?3 WHERE deleted_at IS NULL AND name=?2"), None, None),
+            DictionaryKind::StageTitle => (None, Some("UPDATE production_stage SET title=?1,updated_at=?3 WHERE title=?2 AND cycle_id IN (SELECT id FROM production_cycle WHERE deleted_at IS NULL)"), Some("UPDATE production_cycle SET updated_at=?1 WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT cycle_id FROM production_stage WHERE title=?2)")),
         };
         if let Some(sql) = touch_sql { tx.execute(sql, params![now, from]).map_err(|e| e.to_string())?; }
         let affected_stage_rows = if let Some(sql) = stage_sql { tx.execute(sql, params![to, from, now]).map_err(|e| e.to_string())? } else { 0 };
@@ -1038,6 +1069,15 @@ pub fn audit_save_snapshot(snapshot: ProductionSnapshot, user_id: i64, pin: Stri
 
 #[cfg(not(feature = "server"))]
 #[tauri::command]
+pub fn audit_delete_project(project_id:i64,revision:String,pin:String,db:State<'_,ProductionDb>,network:State<'_,NetworkRuntime>,session:State<'_,crate::local_desktop::LocalSession>)->Result<ProjectDeletionResult,String>{
+    let identity=session.exchange_identity()?;
+    let admin=identity.as_ref().filter(|user|user.role=="admin")
+        .ok_or("Удалить проект может только вошедший администратор.")?;
+    network.with_write(&db,||db.delete_project_signed(project_id,&revision,admin.id,&pin))
+}
+
+#[cfg(not(feature="server"))]
+#[tauri::command]
 pub fn audit_list_events(project_id: Option<i64>, db: State<'_, ProductionDb>, network: State<'_, NetworkRuntime>) -> std::result::Result<Vec<AuditEventSummary>, String> { network.with_read(&db, || db.list_audit_events(project_id)) }
 
 #[cfg(not(feature = "server"))]
@@ -1065,6 +1105,43 @@ mod tests {
 
     fn admin(db: &ProductionDb) -> AuditUserSummary {
         db.create_audit_user(CreateAuditUserInput { display_name:"Владелец".into(),pin:"739201".into(),is_admin:false,role:None,admin_user_id:None,admin_pin:None }).unwrap()
+    }
+
+    #[test]
+    fn administrator_can_delete_unfinished_project_without_changing_stages(){
+        let db=ProductionDb::memory().unwrap();
+        let owner=admin(&db);
+        let reviewer=db.create_audit_user(CreateAuditUserInput {display_name:"Проверяющий удаления".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into())}).unwrap();
+        let mut other=sample(StageStatus::Work);other.project.name="Другой проект того же заказа".into();
+        let other_id=db.save_signed_snapshot(&other,owner.id,"739201","Другой проект",None).unwrap().project_id;
+        let mut original=sample(StageStatus::Work);
+        original.project.enterprise="Только в удалённом проекте".into();
+        let id=db.save_signed_snapshot(&original,owner.id,"739201","Создание проекта",None).unwrap().project_id;
+        let mut current=db.load_snapshot_by_id(id).unwrap().unwrap();
+        let previous=current.base_revision.clone().unwrap();
+        assert!(db.delete_project_signed(id,&previous,reviewer.id,"222222").is_err());
+        assert!(db.delete_project_signed(id,&previous,owner.id,"000000").is_err());
+        current.project.name="Обновлённый незавершённый проект".into();
+        let revision=db.save_signed_snapshot(&current,owner.id,"739201","Правка перед удалением",None).unwrap().base_revision;
+        assert_ne!(previous,revision);
+        assert!(db.delete_project_signed(id,&previous,owner.id,"739201").is_err());
+        current.base_revision=Some(revision.clone());
+        let removed=db.delete_project_signed(id,&revision,owner.id,"739201").unwrap();
+        assert_eq!(removed.project_id,id);
+        assert_eq!(db.list_projects().unwrap().iter().map(|p|p.project_id).collect::<Vec<_>>(),vec![other_id]);
+        assert!(db.load_snapshot_by_id(id).unwrap().is_none());
+        assert_eq!(db.load_snapshot(&original.project.order_no).unwrap().unwrap().database_id,Some(other_id));
+        assert!(db.list_deadline_control(chrono::NaiveDate::from_ymd_opt(2026,9,18).unwrap()).unwrap().iter().all(|entry|entry.project_id!=id));
+        assert!(!db.list_dictionary(DictionaryKind::Enterprise).unwrap().iter().any(|entry|entry.value=="Только в удалённом проекте"));
+        assert!(db.save_signed_snapshot(&current,owner.id,"739201","Устаревшее окно",None).is_err());
+        assert!(db.delete_project_signed(id,&revision,owner.id,"739201").is_err());
+        assert_eq!(db.list_audit_events(Some(id)).unwrap()[0].event_type,"project_deleted");
+        assert_eq!(db.verify_audit_log(owner.id,"739201",Some(id)).unwrap().invalid_events,0);
+        let conn=db.conn.lock().unwrap();
+        assert_eq!(load_snapshot_for_audit(&conn,id).unwrap().unwrap().stages[0].status,StageStatus::Work);
+        conn.execute("UPDATE production_cycle SET deleted_at=NULL WHERE id=?1",[id]).unwrap();
+        drop(conn);
+        assert!(db.verify_audit_log(owner.id,"739201",Some(id)).unwrap().invalid_events>0);
     }
 
     #[test]

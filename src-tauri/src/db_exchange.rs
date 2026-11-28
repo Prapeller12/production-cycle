@@ -248,7 +248,9 @@ fn discover(c: &Connection, p: &Packet) -> R<Value> {
         } else {
             vec![]
         };
-        projects.push(json!({"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":target(c,p,part)?}));
+        let destination=target(c,p,part)?;
+        let removed=match destination { Some(id)=>crate::production::project_is_deleted(c,id).map_err(err)?,None=>false };
+        projects.push(json!({"removed":removed,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
     }
     Ok(
         json!({"projects":projects,"kind":p.kind,"sender":p.exporter,"keys":keys(c,p)?,"legacy":p.kind=="legacy"}),
@@ -422,6 +424,9 @@ fn transfer(
             .ok_or("Неизвестный проект в выборе.")?;
         let matched = target(tx, p, part)?;
         if let Some(id) = matched {
+            if crate::production::project_is_deleted(tx,id).map_err(err)?{
+                return Err("Этот проект удалён в принимающей базе. Пропустите его при импорте.".into());
+            }
             if id != selection.target {
                 return Err("Связь проекта изменилась. Повторите предпросмотр.".into());
             }
@@ -891,7 +896,7 @@ pub fn exchange_reviews(
         .as_ref()
         .ok_or("Войдите под своим профилем.")?;
     network.with_read(&db,||{let c=db.conn.lock().map_err(err)?;active(&c,&u)?;
-        let mut st=c.prepare("SELECT project_id,body,reason FROM exchange_inbox WHERE state='needs_review' ORDER BY rowid").map_err(err)?;
+        let mut st=c.prepare("SELECT i.project_id,i.body,i.reason FROM exchange_inbox i JOIN production_cycle p ON p.id=i.project_id WHERE i.state='needs_review' AND p.deleted_at IS NULL ORDER BY i.rowid").map_err(err)?;
         let mut out=vec![];let rows=st.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(err)?;
         for row in rows{let(id,body,reason)=row.map_err(err)?;let s:Signed=serde_json::from_str(&body).map_err(err)?;let snapshot=loaded(&c,id)?;
             out.push(json!({"project":snapshot.project.name,"stage":s.change.stage,"op":s.change,"server":field(&snapshot,&s.change)?,"revision":snapshot.base_revision,"reason":reason}));}Ok(out)})
