@@ -41,4 +41,8 @@ foreach($key in @('EDGE','CHROME','FIREFOX','YANDEX')){
  $info=(Get-Item -LiteralPath $filename).VersionInfo
  Write-Host "$key $($info.ProductName) $($info.ProductVersion)"
  [Environment]::SetEnvironmentVariable("PC_${key}_VERSION",$info.ProductVersion)
+ if($env:GITHUB_ENV){
+  Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "PC_${key}=$filename"
+  Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "PC_${key}_VERSION=$($info.ProductVersion)"
+ }
 }

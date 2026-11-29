@@ -15,9 +15,10 @@ async function layout(page,engine,directory){
         const el=document.querySelector(selector),style=getComputedStyle(el);
         return [key,{rect:rect(el),font:style.fontFamily,size:style.fontSize,color:style.color,visible:el.getClientRects().length>0}];
       }));
-      return {width:innerWidth,height:innerHeight,body:document.documentElement.scrollWidth,items,title:document.querySelector('#xdbTitle').textContent,action:document.querySelector('#xdbGo').innerText,choices:document.querySelectorAll('#xdbExportPane input,#xdbExportPane select').length};
+      const loadedFont=Array.from(document.fonts).some(f=>f.family.replace(/["']/g,'')==='Golos Text'&&f.status==='loaded');
+      return {loadedFont,width:innerWidth,height:innerHeight,body:document.documentElement.scrollWidth,items,title:document.querySelector('#xdbTitle').textContent,action:document.querySelector('#xdbGo').innerText,choices:document.querySelectorAll('#xdbExportPane input,#xdbExportPane select').length};
     },elements);
-    assert.equal(result.width,width);assert.equal(result.height,height);assert.ok(result.body<=width+2,engine+' document overflow at '+width+': '+result.body);
+    assert.ok(result.loadedFont,engine+' bundled Golos Text webfont');assert.equal(result.width,width);assert.equal(result.height,height);assert.ok(result.body<=width+2,engine+' document overflow at '+width+': '+result.body);
     assert.equal(result.title,'Экспорт/импорт базы');assert.equal(result.action,'Скачать базу');assert.equal(result.choices,0);
     const [x,y,w,h]=result.items.dialog.rect;
     assert.ok(x>=-1&&y>=-1&&x+w<=width+1&&y+h<=height+1,engine+' dialog outside viewport '+JSON.stringify(result.items.dialog.rect));

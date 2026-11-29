@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),assert=require('node:assert/strict'),{spawn,execFileSync}=require('node:child_process');
 const {layout,screens}=require('./layout.cjs');
 const tls=require('./https-utils.cjs');
-const [stage,temp,proof]=process.argv.slice(2), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const [stage,temp,proof,selectedBrowser]=process.argv.slice(2), sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const source=path.join(temp,'roundtrip.pcdb'),filePass='QAFileTransfer729418',adminPin='729418',reviewPin='682073';
 const fingerprint=fs.readFileSync(path.join(temp,'reviewer-fingerprint.txt'),'utf8');
 async function freePort(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
@@ -24,6 +24,12 @@ async function run(name,binary,puppeteer){
     browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:true,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('pageerror',e=>errors.push(String(e.message||e)));
+    page.on('response',response=>{
+      const resource=new URL(response.url());
+      if(/\.(js|css|woff2?)$/.test(resource.pathname) && response.status()>=400){
+        errors.push(response.status()+' '+resource.pathname);
+      }
+    });
     await page.goto(url);await page.waitForSelector('#phrase');
     await fill(page,'#phrase','QAWorkspaceOnly731947');await fill(page,'#confirm','QAWorkspaceOnly731947');await click(page,'form button');
     step='bootstrap';
@@ -86,10 +92,24 @@ async function run(name,binary,puppeteer){
       await page.pdf({path:path.join(proof,name+'-'+section+'.pdf'),format,landscape:true,printBackground:true,preferCSSPageSize:true});
       await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     }
+    step='administration and recovery';
+    const template=await call(page,'production_excel_template');
+    const imported=await call(page,'production_import_excel',{fileName:'Образец.xlsx',base64:template.base64});
+    assert.equal(imported.snapshot.project.orderNo,'000924-27');assert.equal(imported.snapshot.stages.length,5);
+    const backup=await call(page,'backup_create',{adminUserId:admin.id,adminPin});assert.equal(backup.valid,true);
+    await click(page,'#registryTab');await click(page,'#loadJsonBtn');
+    await page.waitForSelector('[data-delete-project-id]');await click(page,'[data-delete-project-id]');
+    await fill(page,'[data-project-delete-form] input[name=pin]',adminPin);
+    await click(page,'[data-project-delete-form] button[type=submit]');
+    await page.waitForFunction(()=>document.querySelector('#catalogNotice.ok')?.textContent.includes('удалён'));
+    assert.equal((await call(page,'production_list_projects')).length,0);
+    const restored=await call(page,'backup_restore',{fileName:backup.fileName,adminUserId:admin.id,adminPin});
+    assert.equal(restored.projectCount,1);
+    assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
     assert.deepEqual(errors,[]);
-    const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,errors};
+    const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
   }catch(e){if(page){console.error('Stage',step,await page.evaluate(()=>({title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({})),errors);await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});}throw e}
   finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}
 }
-(async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of ['edge','chrome','firefox','yandex']){try{const bin=process.env['PC_'+name.toUpperCase()];if(!bin)throw Error('Branded browser could not be installed');await run(name,bin,p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of selectedBrowser?[selectedBrowser]:['edge','chrome','firefox','yandex']){try{const bin=process.env['PC_'+name.toUpperCase()];if(!bin)throw Error('Branded browser could not be installed');await run(name,bin,p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});

@@ -32,7 +32,33 @@ async function main(){
     assert.notEqual((await post(remote,'production_list_projects',{},session)).status,200);
     assert.equal((await post(remote,'network_login',{userId:id,pin:'741852'})).status,200);
     const raw=fs.readFileSync(path.join(root,'server-data','production-cycle.db'));assert.notEqual(raw.subarray(0,16).toString(),'SQLite format 3\0');
-    console.log('HTTPS PASS: remote client with verified certificate, protected local bootstrap, restart, original PIN, cookie expiry and encrypted database.');
+    await verifyOffline(root,exe);
+    console.log('HTTPS PASS: encrypted central and offline stores run independently; remote client authentication, local bootstrap and restart with the original keys.');
   }finally{try{stop()}catch{process?.kill()}trust.remove();}
+}
+async function verifyOffline(root,exe) {
+  assert.match(fs.readFileSync(path.join(root,'OFFLINE.cmd'),'ascii'),/--offline-workstation/);
+  const process=spawn(exe,['--root',root,'--offline-workstation','--serve'],{stdio:'ignore'});
+  const local='http://127.0.0.1:8081';
+  const headers={'Content-Type':'application/json','X-Production-Request':'1',Origin:local};
+  try{
+    let ready=false;
+    for(let i=0;i<70;i++){
+      if(process.exitCode!==null)throw Error('Offline server exited '+process.exitCode);
+      try{if((await fetch(local+'/health')).ok){ready=true;break}}catch{}
+      await new Promise(r=>setTimeout(r,150));
+    }
+    assert.ok(ready,'Offline server readiness');
+    const phrase='TestLocalOffline731849';
+    assert.ok((await fetch(local+'/api/vault',{method:'POST',headers,body:JSON.stringify({phrase,confirm:phrase})})).ok);
+    const result=await fetch(local+'/api/invoke',{method:'POST',headers,body:JSON.stringify({command:'network_status',args:{}})});
+    assert.equal((await result.json()).result.maximum,1);
+    const users=await fetch(local+'/api/invoke',{method:'POST',headers,body:JSON.stringify({command:'audit_list_users',args:{}})});
+    assert.deepEqual((await users.json()).result,[]);
+    const data=fs.readFileSync(path.join(root,'offline-data','production-cycle.db'));
+    assert.notEqual(data.subarray(0,16).toString(),'SQLite format 3\0');
+  }finally{
+    try{execFileSync(exe,['--root',root,'--offline-workstation','--stop'],{stdio:'ignore',timeout:20000})}catch{process.kill()}
+  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

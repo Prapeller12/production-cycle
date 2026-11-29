@@ -52,9 +52,29 @@ jobs:
           path: ${{ runner.temp }}/native-reference
           run-id: 46237979995
           github-token: ${{ github.token }}
-      - name: Package and exercise the shipped browser edition
+      - name: Unpack browser ZIP, capture desktop reference and verify HTTPS
+        id: prepare
         shell: pwsh
-        run: ./scripts/browser/verify.ps1
+        run: ./scripts/browser/verify.ps1 -Phase prepare
+      - name: Check Microsoft Edge against the desktop EXE
+        if: always() && steps.prepare.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase edge
+      - name: Check Google Chrome against the desktop EXE
+        if: always() && steps.prepare.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase chrome
+      - name: Check Mozilla Firefox against the desktop EXE
+        if: always() && steps.prepare.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase firefox
+      - name: Check Yandex Browser against the desktop EXE
+        if: always() && steps.prepare.outcome == 'success'
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase yandex
+      - name: Restore browser download in real desktop EXE and verify all printed PDFs
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase roundtrip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
