@@ -31,6 +31,7 @@ if(!$env:PC_YANDEX -and $InstallYandex){
   Start-Sleep -Seconds 2
   $env:PC_YANDEX=Find-Browser 'Yandex/YandexBrowser/Application/browser.exe'
  }while(!$env:PC_YANDEX -and (Get-Date) -lt $end)
+ if($env:PC_YANDEX -and !$process.HasExited){[void]$process.WaitForExit(30000)}
  if(!$env:PC_YANDEX){
   # Some official full installers contain a ready-to-use signed Chromium tree.
   $outer=Join-Path $env:RUNNER_TEMP 'yandex-bundle'

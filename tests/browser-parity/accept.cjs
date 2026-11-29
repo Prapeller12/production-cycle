@@ -35,11 +35,15 @@ async function run(name,binary,puppeteer){
   const trust=tls.prepare(root);
   const exe=path.join(root,'production-cycle-server.exe'),host=spawn(exe,['--root',root,'--serve'],{stdio:['ignore','pipe','pipe']});
   let startup='';host.stdout.on('data',s=>startup+=s);host.stderr.on('data',s=>startup+=s);
-  let browser,page,step='start',errors=[],requests=[],downloadBytes=0;
+  let browser,page,step='start',errors=[],requests=[],downloadBytes=0,displayMode='window';
   try{
     await until(async()=>{if(host.exitCode!==null)throw Error('Host stopped '+startup);try{return (await tls.request(url+'/health',trust.pem)).status===200}catch{return false}},'Server did not start '+startup);
     const downloadDir=path.join(temp,'downloads-'+name);fs.mkdirSync(downloadDir,{recursive:true});
-    browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:['--hide-scrollbars'],...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
+    if(name==='yandex'){
+      try{browser=await require('./yandex.cjs').launchYandexWindow(puppeteer,binary,temp,downloadDir,url)}
+      catch(error){displayMode='headless';console.log('Yandex window automation: '+error.message+' Checking the installed browser in headless mode.')}
+    }
+    if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
     page.on('request',r=>{if(requests.length===100)requests.shift();requests.push('GET/POST '+r.url().split('/').slice(3).join('/'))});
@@ -53,7 +57,11 @@ async function run(name,binary,puppeteer){
     await page.goto(url);await page.waitForSelector('#phrase');
     await fill(page,'#phrase','QAWorkspaceOnly731947');await fill(page,'#confirm','QAWorkspaceOnly731947');await click(page,'form button');
     step='bootstrap';
-    await page.waitForSelector('#xdbFirstImport',{visible:true});await click(page,'#xdbFirstImport');
+    await page.waitForSelector('#xdbFirstImport',{visible:true});
+    if(name==='firefox'){
+      for(let i=0;i<2;i++){await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('#xdbFirstImport',{visible:true})}
+    }
+    await click(page,'#xdbFirstImport');
     await (await page.$('#xdbFile')).uploadFile(source);await fill(page,'#xdbPass',filePass);await click(page,'#xdbInspect');
     await page.waitForSelector('[data-admin]');await click(page,'[data-trust]');await fill(page,'#xdbPin','000000');await click(page,'#xdbGo');
     await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Неверный PIN'));
@@ -134,7 +142,7 @@ async function run(name,binary,puppeteer){
     assert.equal(restored.projectCount,1);
     assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
     assert.deepEqual(errors,[]);
-    const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
+    const result={browser:name,displayMode,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
   }catch(e){if(page){console.error('Stage',step,await page.evaluate(()=>({url:location.href,ready:document.readyState,htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({})),errors,requests.slice(-35));await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});}throw e}
   finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}

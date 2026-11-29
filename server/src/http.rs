@@ -253,7 +253,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
             match result {
                 Ok((file,name,directory))=>{
                     drop(state);
-                    let mut r=Response::from_file(file);
+                    let mut r=Response::from_file(file).with_chunked_threshold(usize::MAX);
                     for (key,val) in [("Content-Type","application/octet-stream".to_owned()),("Cache-Control","no-store".into()),("X-Content-Type-Options","nosniff".into()),("Content-Disposition",format!("attachment; filename=\"{name}\""))] {
                         if let Ok(h)=Header::from_bytes(key,val.as_bytes()){r.add_header(h);}
                     }
@@ -287,10 +287,10 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
     if path=="/health"{let _=request.respond(response(serde_json::to_vec(&runtime.health()).unwrap_or_default(),200,"application/json"));return;}
     if path=="/server-config.js"{let _=request.respond(response(format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};",config.offline_workstation).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
     let mut relative=path.trim_start_matches('/').to_string();
-    if relative.is_empty()||relative=="index.html"{
+    if relative.is_empty()||relative=="index.html"||relative=="browser.html"{
         let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер занят.");return;}};
         if state.app.is_none(){browser_vault::page(request,&mut state,local);return;}
-        relative="index.html".into();
+        relative=if root.join("frontend/browser.html").is_file(){"browser.html"}else{"index.html"}.into();
     }
     if Path::new(&relative).components().any(|c|!matches!(c,Component::Normal(_)))||relative.contains('%')||relative.contains('\\'){error(request,404,"Файл не найден.");return;}
     let frontend=root.join("frontend");let path=frontend.join(&relative);
@@ -298,8 +298,13 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
     let extension=real.extension().and_then(|x|x.to_str()).unwrap_or("");
     let mime=match extension{"html"=>"text/html; charset=utf-8","js"=>"text/javascript; charset=utf-8","css"=>"text/css; charset=utf-8","json"=>"application/json; charset=utf-8","svg"=>"image/svg+xml","woff2"=>"font/woff2","woff"=>"font/woff","png"=>"image/png",_=>{error(request,404,"Файл не найден.");return;}};
     let Ok(mut bytes)=fs::read(&real)else{error(request,500,"Не удалось прочитать файл интерфейса.");return;};
-    if extension=="html"{let html=String::from_utf8_lossy(&bytes).replace("</head>","<script src=\"/server-config.js\"></script></head>");bytes=html.into_bytes();}
-    if request.method()==&Method::Head{bytes.clear();}
+    if relative=="browser-app.js"{
+        let mut script=format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};\n",config.offline_workstation).into_bytes();
+        script.append(&mut bytes);bytes=script;
+    }else if relative=="index.html"{
+        let html=String::from_utf8_lossy(&bytes).replace("</head>","<script defer src=\"/server-config.js\"></script></head>");
+        bytes=html.into_bytes();
+    }
     let _=request.respond(response(bytes,200,mime));
 }
 

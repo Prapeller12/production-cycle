@@ -14,6 +14,15 @@ async function fieldRoundtrip(options){
   try{
     await until(async()=>{try{return (await fetch(url+'/health')).ok}catch{return false}},'Offline workstation startup');
     page=await browser.newPage();page.setDefaultTimeout(30000);
+    const outside=[];
+    await page.setRequestInterception(true);
+    page.on('request',r=>{
+      const target=new URL(r.url());
+      if(['http:','https:'].includes(target.protocol)&&target.origin!==url){
+        outside.push(target.origin);void r.abort();return;
+      }
+      void r.continue();
+    });
     await page.goto(url);await page.waitForSelector('#phrase');
     const vault='QAFieldWorkstation628471';await fill(page,'#phrase',vault);await fill(page,'#confirm',vault);await click(page,'form button');
     await page.waitForSelector('#xdbFirstImport',{visible:true});
@@ -39,7 +48,7 @@ async function fieldRoundtrip(options){
     await call(central,'exchange_commit',{...change,choices,addProfiles:false,token:preview.token,trust:true,pin:adminPin,comment:'Приём подписанного примечания'});
     const notes=await call(central,'exchange_notes',{project:discovered.projects[0].target,stage});
     const matches=notes.filter(note=>note.after===text&&note.author===worker.displayName);
-    assert.equal(matches.length,1);
+    assert.equal(matches.length,1);assert.deepEqual(outside,[]);
     console.log('FIELD PASS: central Chrome issued a complete file, the same browser signed offline with the original key and returned the note to the still-authenticated central tab.');
     return true;
   }finally{

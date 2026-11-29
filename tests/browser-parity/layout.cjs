@@ -16,7 +16,9 @@ async function layout(page,engine,directory){
         return [key,{rect:rect(el),font:style.fontFamily,size:style.fontSize,color:style.color,visible:el.getClientRects().length>0}];
       }));
       const loadedFont=Array.from(document.fonts).some(f=>f.family.replace(/["']/g,'')==='Golos Text'&&f.status==='loaded');
-      return {loadedFont,width:innerWidth,height:innerHeight,body:document.documentElement.scrollWidth,items,title:document.querySelector('#xdbTitle').textContent,action:document.querySelector('#xdbGo').innerText,choices:document.querySelectorAll('#xdbExportPane input,#xdbExportPane select').length};
+      const body=document.querySelector('#exchangeDbModal .modal-body'),style=getComputedStyle(body);
+      const usable=body.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      return {usable,viewportContent:document.documentElement.clientWidth,loadedFont,width:innerWidth,height:innerHeight,body:document.documentElement.scrollWidth,items,title:document.querySelector('#xdbTitle').textContent,action:document.querySelector('#xdbGo').innerText,choices:document.querySelectorAll('#xdbExportPane input,#xdbExportPane select').length};
     },elements);
     assert.ok(result.loadedFont,engine+' bundled Golos Text webfont');assert.equal(result.width,width);assert.equal(result.height,height);assert.ok(result.body<=width+2,engine+' document overflow at '+width+': '+result.body);
     assert.equal(result.title,'Экспорт/импорт базы');assert.equal(result.action,'Скачать базу');assert.equal(result.choices,0);
@@ -26,10 +28,15 @@ async function layout(page,engine,directory){
       assert.ok(item.visible&&item.rect[2]>0&&item.rect[3]>0,key);
       assert.ok(item.rect[0]>=x-1 && item.rect[0]+item.rect[2]<=x+w+1,key+' outside dialog');
       if(reference){
-        const expected=reference.find(r=>r.width===width).items[key];
+        const baseline=reference.find(r=>r.width===width),expected=baseline.items[key];
         assert.deepEqual(fontList(item.font),fontList(expected.font),engine+' '+key+' font');assert.equal(item.size,expected.size);
         assert.equal(item.color,expected.color);
-        for(let i=0;i<4;i++)assert.ok(Math.abs(item.rect[i]-expected.rect[i])<=16,engine+' '+width+' '+key+' '+JSON.stringify({actual:item.rect,reference:expected.rect}));
+        const actual=item.rect.slice(),ref=expected.rect.slice();
+        // Widths of the form rows follow the available inner width. Compare the
+        // actual insets, keeping raw coordinates and scrollbar widths in evidence.
+        if(['tabs','phrase','pin'].includes(key)){actual[2]-=result.usable;ref[2]-=baseline.usable}
+        if(key==='footer'){actual[2]-=w;ref[2]-=baseline.items.dialog.rect[2]}
+        for(let i=0;i<4;i++)assert.ok(Math.abs(actual[i]-ref[i])<=16,engine+' '+width+' '+key+' '+JSON.stringify({actual:item.rect,reference:expected.rect}));
       }
     }
     await page.screenshot({path:path.join(directory,engine+'-'+width+'.png')});

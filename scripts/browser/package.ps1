@@ -4,6 +4,8 @@ if(Test-Path -LiteralPath $Stage){throw "Package staging directory already exist
 New-Item -ItemType Directory -Path "$Stage/config","$Stage/scripts/server" -Force|Out-Null
 Copy-Item -LiteralPath $Binary -Destination "$Stage/production-cycle-server.exe"
 Copy-Item -LiteralPath frontend -Destination $Stage -Recurse
+node scripts/browser/prepare-assets.cjs "$Stage/frontend"
+if($LASTEXITCODE){throw 'Could not assemble the browser frontend from desktop assets'}
 Copy-Item config/server.json "$Stage/config/server.json"
 foreach($name in 'Common.ps1','Configure-Server.ps1','Install-Service.ps1','Remove-Service.ps1','Stop-Server.ps1'){Copy-Item "scripts/server/$name" "$Stage/scripts/server/$name"}
 Copy-Item docs/browser-start.txt "$Stage/КАК ЗАПУСТИТЬ.txt"
