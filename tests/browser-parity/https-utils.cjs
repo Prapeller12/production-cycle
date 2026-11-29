@@ -1,10 +1,12 @@
 const fs=require('node:fs'),path=require('node:path'),https=require('node:https'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 function prepare(root){
   const exe=path.join(root,'production-cycle-server.exe');
-  execFileSync(exe,['--root',root,'--init'],{stdio:'ignore'});
+  execFileSync(exe,['--root',root,'--init'],{stdio:'ignore',timeout:20000});
   const cert=path.join(root,'server.cer'),der=fs.readFileSync(cert),thumb=crypto.createHash('sha1').update(der).digest('hex');
-  execFileSync('certutil.exe',['-user','-addstore','Root',cert],{stdio:'ignore'});
-  return {pem:fs.readFileSync(path.join(root,'tls/server.pem')),remove(){execFileSync('certutil.exe',['-user','-delstore','Root',thumb],{stdio:'ignore'})}};
+  // The Windows runner is disposable and elevated. CurrentUser Root can open
+  // an interactive trust dialog. Machine Root is also read by Firefox enterprise roots.
+  execFileSync('certutil.exe',['-f','-addstore','Root',cert],{stdio:'pipe',timeout:20000});
+  return {pem:fs.readFileSync(path.join(root,'tls/server.pem')),remove(){execFileSync('certutil.exe',['-delstore','Root',thumb],{stdio:'pipe',timeout:20000})}};
 }
 function request(url,ca,post,cookie,origin){
   return new Promise((resolve,reject)=>{
