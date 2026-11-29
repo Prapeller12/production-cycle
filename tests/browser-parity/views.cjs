@@ -19,7 +19,7 @@ async function compareViews(page, engine, output) {
       if (view === 'statistics') await page.waitForFunction(()=>document.querySelector('#statisticsMount')?.innerText.includes('Портфель') || document.querySelector('#statisticsMount [data-widget],#statisticsMount .dashboard,#statisticsMount .dashboard-grid,#statisticsMount .panel'));
       const info=await page.evaluate(async ({view,selectors})=>{
         await document.fonts.ready;
-        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        await new Promise(resolve=>{const fallback=setTimeout(resolve,180);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(fallback);resolve()}))});
         window.scrollTo(0,0);
         const pane=document.getElementById(view+'View'),left=pane.getBoundingClientRect().left;
         const controls=selectors.map(selector=>{

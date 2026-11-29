@@ -1,4 +1,4 @@
-param([ValidateSet('prepare','edge','chrome','firefox','yandex','roundtrip')][string]$Phase='prepare')
+param([ValidateSet('prepare','desktop','tls','edge','chrome','firefox','yandex','roundtrip')][string]$Phase='prepare')
 $ErrorActionPreference='Stop'
 $work=Join-Path $env:RUNNER_TEMP 'production-cycle-browser-tests'
 $evidence=Join-Path $env:GITHUB_WORKSPACE 'dist/browser-evidence'
@@ -16,10 +16,16 @@ if($Phase -eq 'prepare'){
   $nativeZip=Get-ChildItem "$env:RUNNER_TEMP/native-reference" -Recurse -File -Filter '*.zip'|Select-Object -First 1
   if(!$nativeZip -or (Get-FileHash -LiteralPath $nativeZip.FullName).Hash -ne '6A9D46BE6C5C9E4ABE7AD4BE89340E5284BCA73BAAEF679F18A44642E2FDE84A'){throw 'Reference EXE release ZIP checksum mismatch'}
   [IO.Compression.ZipFile]::ExtractToDirectory($nativeZip.FullName,$native)
+  return
+}
+if($Phase -eq 'desktop'){
   $env:PC_COMPARE_DIR=$evidence
   node tests/db-exchange-window.cjs $native offline $work
   if($LASTEXITCODE){throw 'Native reference UI and database preparation failed'}
   Move-Item "$native/data" "$work/native-data-before"
+  return
+}
+if($Phase -eq 'tls'){
   node tests/browser-parity/https.cjs $kit $work
   if($LASTEXITCODE){throw 'Trusted HTTPS, second client or persisted vault check failed'}
   . ./scripts/browser/browsers.ps1

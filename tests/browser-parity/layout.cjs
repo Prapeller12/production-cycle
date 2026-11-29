@@ -8,7 +8,7 @@ async function layout(page,engine,directory){
   for(const [width,height] of screens){
     if(typeof page.setViewportSize==='function')await page.setViewportSize({width,height});
     else await page.setViewport({width,height,deviceScaleFactor:1});
-    await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+    await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>{const fallback=setTimeout(r,180);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(fallback);r()}))});});
     const result=await page.evaluate(selectors=>{
       const rect=el=>{const b=el.getBoundingClientRect();return [b.x,b.y,b.width,b.height].map(Math.round)};
       const items=Object.fromEntries(Object.entries(selectors).map(([key,selector])=>{

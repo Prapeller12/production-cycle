@@ -12,10 +12,15 @@ $env:PC_YANDEX=Find-Browser 'Yandex/YandexBrowser/Application/browser.exe'
 if(!$env:PC_YANDEX -and $InstallYandex){
  try {
  $setup=Join-Path $env:RUNNER_TEMP 'yandex-test-installer.exe'
+ # The x64 package and its hash come from the Yandex.Browser winget manifest.
+ # Keep a reproducible vendor download independent of the browser marketing page.
+ $pinned='https://download.cdn.yandex.net/browser/int/26_10_3_771_120485/en/Yandex.exe'
  $downloaded=$false
- foreach($url in @('https://browser.yandex.com/download?full=1&os=win&bitness=64','https://browser.yandex.ru/download?full=1&os=win&bitness=64')){
-  curl.exe --silent --show-error --fail --location --retry 1 --max-time 120 --output $setup $url
-  if($LASTEXITCODE -eq 0){$downloaded=$true;break}
+ foreach($url in @($pinned,'https://browser.yandex.com/download?full=1&os=win&bitness=64','https://browser.yandex.ru/download?full=1&os=win&bitness=64')){
+  curl.exe --silent --show-error --fail --location --connect-timeout 15 --max-time 120 --output $setup $url
+  if($LASTEXITCODE -ne 0){continue}
+  if($url -eq $pinned -and (Get-FileHash $setup).Hash -ne '047CA0283F8882F8C6318575DB25F7CC4D2B109F267C3E664AFA8B04987EE99E'){continue}
+  $downloaded=$true;break
  }
  if(!$downloaded){throw 'Official Yandex Browser download failed'}
  $sig=Get-AuthenticodeSignature -FilePath $setup

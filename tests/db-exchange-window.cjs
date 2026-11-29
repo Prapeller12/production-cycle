@@ -8,7 +8,7 @@ const [root,mode,work]=process.argv.slice(2),isShared=mode==='shared',pin='72941
 const run=async()=>{
  const p=await port();const secret='AQPrivateStore'+Math.random().toString(36).slice(2);
  const report=path.join(work,mode+'-startup.json');
- const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p}});
+ const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p+' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'}});
  const unlock=spawn('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'unlock-test-window.ps1')],{env:{...process.env,PC_TEST_WINDOW_PHRASE:secret},stdio:'inherit'});
  const unlockExit=new Promise(r=>unlock.on('exit',r));
  let browser,page;
@@ -17,6 +17,8 @@ const run=async()=>{
   await until(async()=>{try{return (await fetch('http://127.0.0.1:'+p+'/json/version',{signal:AbortSignal.timeout(1000)})).ok}catch{return false}},'WebView2 port');console.log('Packaged WebView connected: '+mode);
   browser=await chromium.connectOverCDP('http://127.0.0.1:'+p);
   page=await until(()=>browser.contexts()[0]?.pages().find(x=>x.url().includes('production.localhost')||x.url().includes('production://localhost')),'native page');
+  page.setDefaultTimeout(35000);page.setDefaultNavigationTimeout(35000);
+  const realViewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
   // First login opens an asynchronous onboarding modal for each new profile.
   await page.addLocatorHandler(page.locator('#onboardingModal.open'), async modal=>{
     await modal.locator('[data-close="onboardingModal"]').first().click({force:true});
@@ -77,7 +79,11 @@ const run=async()=>{
   await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
   await page.locator('#exchangeDbModal.open').waitFor();
   if(!isShared){
-    if(process.env.PC_COMPARE_DIR) await require('./browser-parity/layout.cjs').layout(page,'native',process.env.PC_COMPARE_DIR);
+    if(process.env.PC_COMPARE_DIR){
+      await require('./browser-parity/layout.cjs').layout(page,'native',process.env.PC_COMPARE_DIR);
+      await page.setViewportSize(realViewport);
+      console.log('Native transfer dialog captured at four viewport sizes.');
+    }
     assert.equal(await page.locator('#xdbExportPane select,#xdbExportPane input').count(),0);
     assert.equal(await page.locator('#xdbGo').innerText(),'Скачать базу');
     await page.locator('#xdbPass').fill(pass);await page.locator('#xdbPin').fill(pin);await page.locator('#xdbGo').click();
@@ -102,6 +108,8 @@ const run=async()=>{
       await page.locator('[data-open-project-id]').first().click();
       await page.waitForFunction(()=>document.querySelector('#projectName').value==='Проверка обмена');
       await require('./browser-parity/views.cjs').compareViews(page,'native',process.env.PC_COMPARE_DIR);
+      await page.setViewportSize(realViewport);
+      console.log('Four native workspaces captured.');
     }
     await page.locator('#profilesBtn').click();
     await page.locator('#createUserDetails summary').click();
@@ -195,6 +203,7 @@ const run=async()=>{
   }
   console.log('Packaged Windows UI passed: '+mode);
  }catch(e){
+  if(page && process.env.PC_COMPARE_DIR)await page.screenshot({path:path.join(process.env.PC_COMPARE_DIR,'native-error.png'),timeout:6000}).catch(()=>{});
   if(fs.existsSync(report))console.error(fs.readFileSync(report,'utf8'));
   if(page)console.error(await page.evaluate(()=>({status:document.querySelector('#xdbStatus')?.textContent,modal:[...document.querySelectorAll('.modal.open')].map(x=>x.id),page:location.href})).catch(()=>null));throw e;
  }finally{
