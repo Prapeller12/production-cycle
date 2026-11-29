@@ -7,14 +7,15 @@ async function main(){
   const listener=net.createServer();await new Promise(r=>listener.listen(0,'0.0.0.0',r));const port=listener.address().port;await new Promise(r=>listener.close(r));
   const remote='https://'+ip+':'+port,local='https://127.0.0.1:'+port;
   const configure=path.join(root,'scripts/server/Configure-Server.ps1');
-  const configured=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',configure,'-Address',ip,'-Port',String(port)],{encoding:'utf8',timeout:30000});
+  assert.ok(fs.existsSync(configure),'Missing script in extracted kit: '+configure+'; root contains '+fs.readdirSync(root).join(', '));
+  const configured=execFileSync(process.env.ComSpec||'cmd.exe',['/d','/c','CONFIGURE-SERVER.cmd','-Address',ip,'-Port',String(port)],{cwd:root,encoding:'utf8',timeout:30000});
   assert.ok(configured.includes(remote),'Published network address from Windows PowerShell');
   const settings=JSON.parse(fs.readFileSync(path.join(root,'config/server.json'),'utf8'));
   assert.equal(settings.listen,'0.0.0.0:'+port);assert.equal(settings.tls,true);assert.equal(settings.publicUrl,remote);
   assert.ok(fs.readFileSync(path.join(root,'Открыть_программу.url'),'ascii').includes(remote));
   const exe=path.join(root,'production-cycle-server.exe'),trust=tls.prepare(root);
-  let process;
-  async function start(){process=spawn(exe,['--root',root,'--serve'],{stdio:'ignore'});for(let i=0;i<90;i++){try{if((await tls.request(local+'/health',trust.pem)).status===200)return}catch{}await new Promise(r=>setTimeout(r,150))}throw Error('HTTPS readiness');}
+  let serverProcess;
+  async function start(){serverProcess=spawn(exe,['--root',root,'--serve'],{stdio:'ignore'});for(let i=0;i<90;i++){try{if((await tls.request(local+'/health',trust.pem)).status===200)return}catch{}await new Promise(r=>setTimeout(r,150))}throw Error('HTTPS readiness');}
   const post=(base,cmd,args,cookie)=>tls.request(base+'/api/invoke',trust.pem,{command:cmd,args},cookie,base);
   const unlock=(base,key,confirm)=>tls.request(base+'/api/vault',trust.pem,{phrase:key,confirm},undefined,base);
   const stop=()=>execFileSync(exe,['--root',root,'--stop'],{stdio:'ignore',timeout:20000});
@@ -39,7 +40,7 @@ async function main(){
     const raw=fs.readFileSync(path.join(root,'server-data','production-cycle.db'));assert.notEqual(raw.subarray(0,16).toString(),'SQLite format 3\0');
     await verifyOffline(root,exe);
     console.log('HTTPS PASS: encrypted central and offline stores run independently; remote client authentication, local bootstrap and restart with the original keys.');
-  }finally{try{stop()}catch{process?.kill()}trust.remove();}
+  }finally{try{stop()}catch{serverProcess?.kill()}trust.remove();}
 }
 async function verifyOffline(root,exe) {
   assert.match(fs.readFileSync(path.join(root,'OFFLINE.cmd'),'ascii'),/--offline-workstation/);

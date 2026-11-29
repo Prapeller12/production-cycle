@@ -59,6 +59,7 @@ jobs:
           run-id: 46237979995
           github-token: ${{ github.token }}
       - name: Unpack ZIP and the checksum-pinned desktop release
+        id: package
         shell: pwsh
         run: ./scripts/browser/verify.ps1 -Phase prepare
       - name: Capture the four real desktop workspaces and create a signed reference file
@@ -117,7 +118,7 @@ jobs:
           path: dist/browser/*.zip
           if-no-files-found: error
       - name: Keep the test input when a browser check fails
-        if: failure() && steps.prepare.outcome == 'success'
+        if: failure() && steps.package.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: browser-package-under-test
