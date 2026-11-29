@@ -15,13 +15,13 @@ async function verify(){
   const binary=path.join(root,'production-cycle-server.exe');const server=spawn(binary,['--root',root,'--serve'],{stdio:'ignore'});
   let cookie='';
   async function post(endpoint,payload){
-    const response=await fetch(url+endpoint,{method:'POST',headers:{Origin:url,'Content-Type':'application/json','X-Production-Request':'1',Cookie:cookie},body:JSON.stringify(payload)});
+    const response=await fetch(url+endpoint,{method:'POST',signal:AbortSignal.timeout(30000),headers:{Origin:url,'Content-Type':'application/json','X-Production-Request':'1',Cookie:cookie},body:JSON.stringify(payload)});
     const newCookie=response.headers.get('set-cookie');if(newCookie)cookie=newCookie.split(';')[0];
-    const data=await response.json();if(!response.ok||data.ok===false)throw Error(data.error||String(response.status));return data.result;
+    const data=await response.json();if(!response.ok||data.ok===false)throw Error((payload.command||endpoint)+': '+(data.error||String(response.status)));return data.result;
   }
   const call=(command,args={})=>post('/api/invoke',{command,args});
   try{
-    let healthy=false;for(let n=0;n<60;n++){try{if((await fetch(url+'/health')).ok){healthy=true;break}}catch{}await delay(150)}assert.ok(healthy);
+    let healthy=false;for(let n=0;n<60;n++){try{if((await fetch(url+'/health',{signal:AbortSignal.timeout(2500)})).ok){healthy=true;break}}catch{}await delay(150)}assert.ok(healthy);
     const began=performance.now(),phrase='TimeBackupQA394275';await post('/api/vault',{phrase,confirm:phrase});
     await call('network_login',{userId:null,pin:''});const pin='746825';
     const admin=await call('audit_create_user',{input:{displayName:'Проверка автокопии',role:'admin',pin}});
@@ -37,6 +37,7 @@ async function verify(){
     const load=()=>call('production_load_snapshot_by_id',{projectId:first.projectId});
     const changed=await load();changed.project.name='Состояние через десять минут';const second=await save(changed);assert.equal(second.backup,null);
     assert.deepEqual(fs.readFileSync(slot),original);await call('network_logout');
+    console.log('Signed project saved. Waiting for the server timer with every user signed out.');
     // No tab, requests or active sessions while waiting for the shipped server's timer.
     let elapsed=0;
     while(performance.now()-began<660_000){
@@ -56,4 +57,4 @@ async function verify(){
     console.log('TIMED BACKUP PASS '+JSON.stringify(result));fs.writeFileSync(path.join(evidence,'timed-backup.json'),JSON.stringify(result,null,2));
   }finally{try{execFileSync(binary,['--root',root,'--stop'],{stdio:'ignore',timeout:15000})}catch{server.kill()}}
 }
-verify().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>fs.writeFileSync(path.join(work,'timed-backup-finished'),String(process.exitCode||0)));
+verify().catch(e=>{console.error(e);process.exitCode=1});

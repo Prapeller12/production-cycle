@@ -51,7 +51,7 @@ async function run(name,binary,puppeteer){
     if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:name==='yandex'?['--hide-scrollbars']:undefined,waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
-    page.on('request',r=>{if(requests.length===100)requests.shift();requests.push('GET/POST '+r.url().split('/').slice(3).join('/'))});
+    page.on('request',r=>{if(requests.length===100)requests.shift();requests.push(r.method()+' '+r.url().split('/').slice(3).join('/')+(r.url().endsWith('/api/invoke')?' '+(JSON.parse(r.postData()||'{}').command||'unknown'):''))});
     page.on('pageerror',e=>errors.push(String(e.message||e)));
     page.on('response',response=>{
       const resource=new URL(response.url());if(resource.pathname==='/api/download'&&response.ok())downloadBytes=Number(response.headers()['content-length']||0);if(requests.length===100)requests.shift();requests.push(response.status()+' '+resource.pathname);
@@ -164,7 +164,7 @@ async function run(name,binary,puppeteer){
   }catch(error){
     const info={step,message:error.message,errors,requests:requests.slice(-35)};
     if(page){
-      info.document=await page.evaluate(()=>({url:location.href,ready:document.readyState,htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({}));
+      info.document=await page.evaluate(()=>({url:location.href,ready:document.readyState,network:document.querySelector('#networkState')?.textContent,modals:[...document.querySelectorAll('.modal-backdrop.open')].map(el=>el.id),htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({}));
     }
     fs.writeFileSync(path.join(proof,name+'-error.json'),JSON.stringify(info,null,2));
     console.error('Stage',step,info);

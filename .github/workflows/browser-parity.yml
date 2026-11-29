@@ -62,10 +62,6 @@ jobs:
         id: package
         shell: pwsh
         run: ./scripts/browser/verify.ps1 -Phase prepare
-      - name: Start real ten-minute backup check without an active session
-        id: timer
-        shell: pwsh
-        run: ./scripts/browser/verify.ps1 -Phase start-timer
       - name: Capture the four real desktop workspaces and create a signed reference file
         shell: pwsh
         timeout-minutes: 5
@@ -111,11 +107,19 @@ jobs:
       - name: Verify content, pagination and paper sizes of all twelve browser PDFs
         shell: pwsh
         run: ./scripts/browser/verify.ps1 -Phase pdf
+      - name: Keep diagnostics from unsuccessful browser checks
+        if: failure() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-diagnostics
+          path: dist/browser-evidence/*-error.*
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Verify and restore automatic backup after ten real minutes
-        if: ${{ !cancelled() && steps.timer.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         timeout-minutes: 13
         shell: pwsh
-        run: ./scripts/browser/verify.ps1 -Phase check-timer
+        run: ./scripts/browser/verify.ps1 -Phase timer
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -268,8 +268,8 @@ async function loadBackups(){
    if(schedule){
      $('backupPolicy').textContent='Каждые '+(schedule.intervalSeconds/60)+' минут сервер заменяет автоматическую копию всей базы. Ручная копия хранится отдельно до следующего ручного сохранения.';
      if(schedule.lastError)$('backupPolicy').textContent+=' Последняя попытка автоматического копирования завершилась ошибкой: '+schedule.lastError;
-   }
-   $('backupList').innerHTML=backups.length?backups.map(item=>`<div class="backup-row ${item.valid?'':'invalid'}"><div><strong>${escapeHtml(backupKindText(item.kind))}</strong><span>${escapeHtml(confirmationDate(item.createdAt))} · ${escapeHtml(bytesText(item.sizeBytes))} · проектов: ${item.projectCount} · событий: ${item.auditEventCount}</span>${item.validationError?`<span class="backup-error">${escapeHtml(item.validationError)}</span>`:''}</div><button class="btn small danger-outline" data-restore-backup="${escapeHtml(item.fileName)}" data-created-at="${escapeHtml(item.createdAt)}" ${item.valid?'':'disabled'}>${icon('refresh')}Восстановить базу…</button></div>`).join(''):'<div class="projects-empty">Резервных копий пока нет.</div>';$('backupList').querySelectorAll('[data-restore-backup]').forEach(button=>button.onclick=()=>restoreBackup(button.dataset.restoreBackup,button.dataset.createdAt))}catch(e){if(version!==backupListVersion||epoch!==networkEpoch)return;$('backupList').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
+   }else{$('backupPolicy').textContent='Копия создаётся автоматически после каждого подписанного сохранения. Хранятся 10 последних копий.'}
+   $('backupList').innerHTML=backups.length?backups.map(item=>`<div class="backup-row ${item.valid?'':'invalid'}"><div><strong>${escapeHtml(backupKindText(item.kind))}</strong><span>${escapeHtml(confirmationDate(item.createdAt))} · ${escapeHtml(bytesText(item.sizeBytes))} · проектов: ${item.projectCount} · событий: ${item.auditEventCount}</span>${item.validationError?`<span class="backup-error">${escapeHtml(item.validationError)}</span>`:''}</div><button class="btn small danger-outline" data-restore-backup="${escapeHtml(item.fileName)}" data-created-at="${escapeHtml(item.createdAt)}" ${item.valid?'':'disabled'}>${icon('refresh')}Восстановить базу…</button></div>`).join(''):'<div class="projects-empty">Резервных копий пока нет.</div>';$('backupList').querySelectorAll('[data-restore-backup]').forEach(button=>button.onclick=()=>restoreBackup(button.dataset.restoreBackup,button.dataset.createdAt))}catch(e){if(version!==backupListVersion||epoch!==networkEpoch)return;$('backupPolicy').textContent='Не удалось загрузить сведения о копиях.';$('backupList').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
 async function createBackup(){const userId=Number($('backupAdmin').value),pin=$('backupAdminPin').value;if(!userId||!pin){$('backupResult').innerHTML='<div class="notice err">Выберите администратора и введите PIN.</div>';return}try{const result=await B.createBackup(userId,pin);$('backupResult').innerHTML=`<div class="notice ok">Копия создана и проверена: ${escapeHtml(confirmationDate(result.createdAt))}, проектов: ${result.projectCount}.</div>`;await loadBackups()}catch(e){$('backupResult').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
 function resetAfterRestore(candidate){state=candidate||{databaseId:null,project:{name:'',orderNo:'',initiator:'',executor:'',addressees:'',start:'',deadline:''},stages:[],nextSeq:1,collapsed:{}};savedSnapshot=candidate?J.fingerprint(state):null;rememberPersistedStatuses();syncForm();render();refreshAutocomplete()}
 async function restoreBackup(fileName,expectedCreatedAt){const epoch=networkEpoch,userId=Number($('backupAdmin').value),pin=$('backupAdminPin').value;if(!userId||!pin){$('backupResult').innerHTML='<div class="notice err">Для восстановления выберите администратора и введите PIN.</div>';return}if(!confirm('Восстановить выбранную копию? Текущее состояние базы будет предварительно сохранено отдельной страховой копией.'))return;try{const currentId=state.databaseId,result=await B.restoreBackup(fileName,userId,pin,expectedCreatedAt),candidate=Number.isSafeInteger(currentId)?await B.loadById(currentId):null;if(epoch!==networkEpoch)return;resetAfterRestore(candidate);$('backupResult').innerHTML=`<div class="notice ok"><b>Восстановление проверено.</b> Проектов: ${result.projectCount}; событий журнала: ${result.auditEventCount}; SQLite: ${escapeHtml(result.integrityCheck)}. Страховая копия: ${escapeHtml(result.safetyBackupFileName)}.</div>`;await refreshAuditUsers();await loadAuditEvents();await loadBackups()}catch(e){$('backupResult').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
@@ -296,7 +296,15 @@ async function verifyAudit(){const userId=Number($('verifyAdmin').value),pin=$('
 const dictionaryKinds=['projectName','initiator','executor','enterprise','stageTitle'];
 const dictionaryLists={projectName:'projectNameOptions',initiator:'initiatorOptions',executor:'executorOptions',enterprise:'enterpriseOptions',stageTitle:'stageTitleOptions'};
 async function refreshAutocomplete(){
- try{const groups=await Promise.all(dictionaryKinds.map(kind=>B.listDictionary(kind,state)));groups.forEach((items,i)=>{$(dictionaryLists[dictionaryKinds[i]]).innerHTML=items.map(x=>`<option value="${escapeHtml(x.value)}"></option>`).join('')})}catch(_e){}
+ if(window.ProductionServer&&!networkSessionUserId)return;
+ const epoch=networkEpoch;
+ try{
+  for(const kind of dictionaryKinds){
+   const items=await B.listDictionary(kind,state);
+   if(epoch!==networkEpoch)return;
+   $(dictionaryLists[kind]).innerHTML=items.map(x=>`<option value="${escapeHtml(x.value)}"></option>`).join('');
+  }
+ }catch(_error){}
 }
 function renderDictionary(){
  const query=clean($('dictionarySearch').value).toLocaleLowerCase('ru'),items=dictionaryEntries.filter(x=>x.value.toLocaleLowerCase('ru').includes(query));
@@ -344,7 +352,9 @@ document.addEventListener('production-db-imported',async event=>{
       }
     }
     if(epoch!==networkEpoch)return;
-    await Promise.all([refreshAuditUsers(),refreshAutocomplete()]);
+    if(event.detail.newProfiles?.length)await refreshAuditUsers();
+    if(epoch!==networkEpoch)return;
+    if(event.detail.projects.some(project=>project.changed))await refreshAutocomplete();
     if(activeView==='deadlines')await showDeadlineControl();
   }catch(e){if(epoch===networkEpoch)message('err','База обновлена. Не удалось обновить данные на экране: '+e)}
 });
@@ -473,7 +483,7 @@ function scheduleNetworkDraft(){
 }
 async function flushNetworkDraft(force){
  if(networkDraftPending){await networkDraftPending.catch(()=>{});return flushNetworkDraft(force)}
- if(!networkMode||!networkSessionActive)return true;
+ if(!networkMode||!networkSessionActive||(window.ProductionServer&&!networkSessionUserId))return true;
  const fingerprint=J.fingerprint(state);if(!force&&fingerprint===lastNetworkDraftFingerprint)return true;
  const pending=B.networkSaveDraft(state);networkDraftPending=pending;
  try{const result=await pending;lastNetworkDraftFingerprint=fingerprint;if(result.location==='localRecoveryQueue')updateNetworkState({active:true,occupied:'?',maximum:USER_LIMIT},'Сеть недоступна · черновик сохранён на этом компьютере');return true}
@@ -492,6 +502,7 @@ async function pollNetworkSession(){
 }
 function activateNetworkSession(status,showOnboarding=true){
  networkEpoch++;networkSessionActive=true;networkSessionUserId=Number.isSafeInteger(status.userId)&&status.userId>0?status.userId:null;networkSessionRole=status.role||null;lockNetworkWorkspace(false);$('networkLoginModal').classList.remove('open');$('networkLoginPin').value='';updateNetworkState(status);startNetworkPolling();void pollNetworkSession();scheduleNetworkDraft();
+ if(window.ProductionServer&&networkSessionUserId!==null)void refreshAutocomplete();
  if((window.ProductionServer||window.ProductionDesktop)&&networkSessionUserId!==null)setTimeout(()=>void maybeShowOnboarding(),250);else if(showOnboarding&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250);
 }
 
@@ -625,6 +636,6 @@ document.querySelectorAll('.tab').forEach(tab=>{tab.onclick=()=>void requestWork
 window.addEventListener('beforeunload',e=>{if(statisticsController?.isEditing()||((state.project.name||state.stages.length)&&J.fingerprint(state)!==savedSnapshot)){e.preventDefault();e.returnValue=''}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')void flushNetworkDraft(true)});
 document.addEventListener('keydown',e=>{const modal=topOpenModal();if(!modal)return;if(e.key==='Escape'){e.preventDefault();if(modal.id!=='networkLoginModal')closeModal(modal.id)}else if(e.key==='Tab')trapModalFocus(e,modal)});
-async function boot(){void installStatisticsCloseGuard();if(window.ProductionServer||window.ProductionDesktop){$('networkLoginTitle').textContent='Вход в производственный цикл';document.querySelector('.network-login-modal .onboarding-step').textContent=desktopLocal()?'Локальная рабочая база':'Общая рабочая база';}if(B.native()){document.querySelector('.network-login-modal .modal-body > p').textContent='Выберите свой профиль и введите персональный PIN.';document.querySelector('.network-limit-note').textContent=window.ProductionServer?'Для смены пользователя нажмите «Выйти из сеанса».':window.ProductionShared?'Общие данные хранятся в серверной папке. Окно программы работает на этом компьютере. Для смены пользователя нажмите «Выйти из сеанса».':'Данные хранятся в локальной папке программы. Для смены пользователя нажмите «Выйти из сеанса».';}enhanceAccessibility();setWorkspace('registry');setAuditView('journal');syncForm();render();refreshAutocomplete();await initializeNetworkMode();if(window.__TAURI__?.core?.invoke)await window.__TAURI__.core.invoke("frontend_ready");if(!networkMode&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250)}
+async function boot(){void installStatisticsCloseGuard();if(window.ProductionServer||window.ProductionDesktop){$('networkLoginTitle').textContent='Вход в производственный цикл';document.querySelector('.network-login-modal .onboarding-step').textContent=desktopLocal()?'Локальная рабочая база':'Общая рабочая база';}if(B.native()){document.querySelector('.network-login-modal .modal-body > p').textContent='Выберите свой профиль и введите персональный PIN.';document.querySelector('.network-limit-note').textContent=window.ProductionServer?'Для смены пользователя нажмите «Выйти из сеанса».':window.ProductionShared?'Общие данные хранятся в серверной папке. Окно программы работает на этом компьютере. Для смены пользователя нажмите «Выйти из сеанса».':'Данные хранятся в локальной папке программы. Для смены пользователя нажмите «Выйти из сеанса».';}enhanceAccessibility();setWorkspace('registry');setAuditView('journal');syncForm();render();if(window.ProductionServer)lockNetworkWorkspace(true);else refreshAutocomplete();await initializeNetworkMode();if(window.__TAURI__?.core?.invoke)await window.__TAURI__.core.invoke("frontend_ready");if(!networkMode&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250)}
 void boot();
 })();

@@ -45,6 +45,7 @@ async function fieldRoundtrip(options){
     const choices=discovered.projects.map(p=>({guid:p.guid,target:p.target??0,stageLinks:{}}));
     assert.ok(discovered.projects.every(p=>p.target>0&&!p.removed));
     const incoming=path.join(temp,'signed-field-return.pcdb');fs.writeFileSync(incoming,downloaded);
+    await central.bringToFront();await click(central,'#registryTab');
     await openExchange(central);await click(central,'#xdbImportTab');await (await central.$('#xdbFile')).uploadFile(incoming);
     await fill(central,'#xdbPass',passphrase);await click(central,'#xdbInspect');await central.waitForSelector('#xdbPlan',{visible:true});
     if(await central.$('#xdbMapping [data-trust]'))await click(central,'#xdbMapping [data-trust]');
