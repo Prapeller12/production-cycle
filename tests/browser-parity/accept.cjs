@@ -51,7 +51,7 @@ async function run(name,binary,puppeteer){
     if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:name==='yandex'?['--hide-scrollbars']:undefined,waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
-    page.on('request',r=>{if(requests.length===100)requests.shift();requests.push(r.method()+' '+r.url().split('/').slice(3).join('/')+(r.url().endsWith('/api/invoke')?' '+(JSON.parse(r.postData()||'{}').command||'unknown'):''))});
+    page.on('request',r=>{if(requests.length===100)requests.shift();requests.push(r.method()+' '+r.url().split('/').slice(3).join('/'))});
     page.on('pageerror',e=>errors.push(String(e.message||e)));
     page.on('response',response=>{
       const resource=new URL(response.url());if(resource.pathname==='/api/download'&&response.ok())downloadBytes=Number(response.headers()['content-length']||0);if(requests.length===100)requests.shift();requests.push(response.status()+' '+resource.pathname);
