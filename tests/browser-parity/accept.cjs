@@ -67,25 +67,22 @@ async function run(name,binary,puppeteer){
     assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
     const audit=await call(page,'audit_verify_log',{adminUserId:admin.id,adminPin,projectId:null});assert.equal(audit.invalidEvents,0,JSON.stringify(audit.errors));
     await click(page,'#exchangeDbModal [data-close]');await click(page,'#loadJsonBtn');await page.waitForSelector('[data-open-project-id]');await click(page,'[data-open-project-id]');await page.waitForFunction(()=>document.querySelector('#projectName').value==='Проверка обмена');
-    const tabs=['registry','deadlines','gantt','statistics'];
-    for(const [width,height] of screens){
-      await page.setViewport({width,height,deviceScaleFactor:1});
-      for(const tab of tabs){
-        step=tab+' '+width;await click(page,'#'+tab+'Tab');await page.waitForFunction(tab=>document.querySelector('#'+tab+'View').getAttribute('aria-hidden')==='false',{},tab);
-        if(tab==='statistics')await page.waitForFunction(()=>document.querySelector('#statisticsView .dashboard, #statisticsView [data-widget], #statisticsView .pc-dashboard, #statisticsView .dashboard-grid, #statisticsMount .panel') || document.querySelector('#statisticsView').innerText.includes('Портфель'));
-        const info=await page.evaluate(tab=>({width:innerWidth,scroll:document.documentElement.scrollWidth,view:document.querySelector('#'+tab+'View').getBoundingClientRect().width,body:document.querySelector('#'+tab+'View').innerText.slice(0,450)}),tab);
-        assert.ok(info.view>100&&info.scroll<=width+2,JSON.stringify(info));assert.doesNotMatch(info.body,/Не удалось загрузить статистику/);
-        if(width===1366)await page.screenshot({path:path.join(proof,name+'-'+tab+'.png')});
-      }
+    const tabs=await require('./views.cjs').compareViews(page,name,proof);
+    step='print';
+    for(const [button,section,format] of [['printStructureBtn','structure','A4'],['printGanttA4Btn','gantt-a4','A4'],['printGanttA3Btn','gantt-a3','A3']]){
+      await click(page,section==='structure'?'#registryTab':'#ganttTab');
+      await page.evaluate(()=>{window.qaPrint=false;window.print=()=>{window.qaPrint=true}});
+      await click(page,'#'+button);await page.waitForFunction(()=>window.qaPrint===true);
+      const rule=await page.$eval('#activePrintPage',el=>el.textContent);assert.ok(rule.includes(format+' landscape'),rule);
+      // Firefox BiDi takes paper dimensions from the print settings. Read the size
+      // requested by the actual application and exercise browser pagination at that size.
+      await page.pdf({path:path.join(proof,name+'-'+section+'.pdf'),format,landscape:true,printBackground:true,preferCSSPageSize:true});
+      await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     }
-    await click(page,'#registryTab');
-    step='print';await page.evaluate(()=>window.print=()=>{window.qaPrint=true});await click(page,'#printStructureBtn');await page.waitForFunction(()=>window.qaPrint===true);
-    await page.pdf({path:path.join(proof,name+'-structure.pdf'),printBackground:true,preferCSSPageSize:true});
-    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     assert.deepEqual(errors,[]);
     const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
   }catch(e){if(page){console.error('Stage',step,await page.evaluate(()=>({title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({})),errors);await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});}throw e}
   finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}
 }
-(async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of ['edge','chrome','firefox','yandex']){try{await run(name,process.env['PC_'+name.toUpperCase()],p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of ['edge','chrome','firefox','yandex']){try{const bin=process.env['PC_'+name.toUpperCase()];if(!bin)throw Error('Branded browser could not be installed');await run(name,bin,p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});

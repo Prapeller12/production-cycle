@@ -97,6 +97,12 @@ const run=async()=>{
   }
   if(!isShared){
     await page.locator('#exchangeDbModal [data-close="exchangeDbModal"]').first().click();
+    if(process.env.PC_COMPARE_DIR){
+      await page.locator('#loadJsonBtn').click();
+      await page.locator('[data-open-project-id]').first().click();
+      await page.waitForFunction(()=>document.querySelector('#projectName').value==='Проверка обмена');
+      await require('./browser-parity/views.cjs').compareViews(page,'native',process.env.PC_COMPARE_DIR);
+    }
     await page.locator('#profilesBtn').click();
     await page.locator('#createUserDetails summary').click();
     async function create(name,role,newPin){

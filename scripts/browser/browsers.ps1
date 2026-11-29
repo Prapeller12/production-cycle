@@ -9,12 +9,16 @@ $env:PC_CHROME=Find-Browser 'Google/Chrome/Application/chrome.exe'
 $env:PC_FIREFOX=Find-Browser 'Mozilla Firefox/firefox.exe'
 $env:PC_YANDEX=Find-Browser 'Yandex/YandexBrowser/Application/browser.exe'
 if(!$env:PC_YANDEX){
+ try {
  $setup=Join-Path $env:RUNNER_TEMP 'yandex-test-installer.exe'
- $url='https://browser.yandex.ru/download?full=1&os=win&bitness=64'
- curl.exe --silent --show-error --fail --location --retry 2 --max-time 180 --output $setup $url
- if($LASTEXITCODE){throw 'Official Yandex Browser download failed'}
+ $downloaded=$false
+ foreach($url in @('https://browser.yandex.com/download?full=1&os=win&bitness=64','https://browser.yandex.ru/download?full=1&os=win&bitness=64')){
+  curl.exe --silent --show-error --fail --location --retry 1 --max-time 120 --output $setup $url
+  if($LASTEXITCODE -eq 0){$downloaded=$true;break}
+ }
+ if(!$downloaded){throw 'Official Yandex Browser download failed'}
  $sig=Get-AuthenticodeSignature -FilePath $setup
- if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Yandex|YNDX|Яндекс'){throw "Yandex installer signature: $($sig.Status) $($sig.SignerCertificate.Subject)"}
+ if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Yandex|YNDX|Яндекс|Direct Cursus'){throw "Yandex installer signature: $($sig.Status) $($sig.SignerCertificate.Subject)"}
  $process=Start-Process -FilePath $setup -ArgumentList '--silent --do-not-launch-browser --do-not-set-as-default' -PassThru
  $end=(Get-Date).AddMinutes(3)
  do{
@@ -29,10 +33,11 @@ if(!$env:PC_YANDEX){
   $found=Get-ChildItem $outer -Recurse -Filter browser.exe -File | Select-Object -First 1
   if($found){$env:PC_YANDEX=$found.FullName}
  }
+ }catch{Write-Warning $_.Exception.Message}
 }
 foreach($key in @('EDGE','CHROME','FIREFOX','YANDEX')){
  $filename=[Environment]::GetEnvironmentVariable("PC_$key")
- if(!$filename -or !(Test-Path -LiteralPath $filename)){throw "Missing branded browser: $key"}
+ if(!$filename -or !(Test-Path -LiteralPath $filename)){Write-Warning "Missing branded browser: $key";continue}
  $info=(Get-Item -LiteralPath $filename).VersionInfo
  Write-Host "$key $($info.ProductName) $($info.ProductVersion)"
  [Environment]::SetEnvironmentVariable("PC_${key}_VERSION",$info.ProductVersion)

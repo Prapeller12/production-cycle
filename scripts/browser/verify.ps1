@@ -18,6 +18,8 @@ $env:PC_COMPARE_DIR=$evidence
 node tests/db-exchange-window.cjs $native offline $work
 if($LASTEXITCODE){throw 'Native reference UI and database preparation failed'}
 Move-Item "$native/data" "$work/native-data-before"
+node tests/browser-parity/https.cjs $kit $work
+if($LASTEXITCODE){throw 'Trusted HTTPS, second client or persisted vault check failed'}
 . ./scripts/browser/browsers.ps1
 node tests/browser-parity/accept.cjs $kit $work $evidence
 if($LASTEXITCODE){throw 'One or more branded browser tests failed'}
@@ -28,5 +30,3 @@ python -m pip install --disable-pip-version-check pymupdf==1.26.7
 if($LASTEXITCODE){throw 'PDF verification tools failed'}
 python tests/browser-parity/pdf.py $evidence
 if($LASTEXITCODE){throw 'Printed PDFs failed verification'}
-node tests/browser-parity/https.cjs $kit $work
-if($LASTEXITCODE){throw 'Trusted HTTPS, second client or persisted vault check failed'}

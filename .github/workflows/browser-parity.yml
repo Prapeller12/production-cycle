@@ -9,6 +9,10 @@ permissions:
   contents: read
   actions: read
 jobs:
+  native-regression:
+    uses: ./.github/workflows/secure-exchange.yml
+    permissions:
+      contents: read
   windows:
     runs-on: windows-2022
     timeout-minutes: 65

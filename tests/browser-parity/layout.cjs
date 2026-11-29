@@ -3,6 +3,7 @@ const screens=[[800,600],[1024,768],[1366,768],[1920,1080]];
 const elements={dialog:'#exchangeDbModal .modal',heading:'#xdbTitle',tabs:'#exchangeDbModal .preview-tabs',phrase:'#xdbPass',pin:'#xdbPin',download:'#xdbGo',footer:'#exchangeDbModal .modal-foot'};
 async function layout(page,engine,directory){
   const reference=engine==='native'?null:JSON.parse(fs.readFileSync(path.join(directory,'native-layout.json'),'utf8'));
+  const fontList=s=>s.split(',').map(f=>f.trim().replace(/^["']|["']$/g,'').toLowerCase());
   const records=[];
   for(const [width,height] of screens){
     if(typeof page.setViewportSize==='function')await page.setViewportSize({width,height});
@@ -25,7 +26,7 @@ async function layout(page,engine,directory){
       assert.ok(item.rect[0]>=x-1 && item.rect[0]+item.rect[2]<=x+w+1,key+' outside dialog');
       if(reference){
         const expected=reference.find(r=>r.width===width).items[key];
-        assert.equal(item.font,expected.font,engine+' '+key+' font');assert.equal(item.size,expected.size);
+        assert.deepEqual(fontList(item.font),fontList(expected.font),engine+' '+key+' font');assert.equal(item.size,expected.size);
         assert.equal(item.color,expected.color);
         for(let i=0;i<4;i++)assert.ok(Math.abs(item.rect[i]-expected.rect[i])<=16,engine+' '+width+' '+key+' '+JSON.stringify({actual:item.rect,reference:expected.rect}));
       }
