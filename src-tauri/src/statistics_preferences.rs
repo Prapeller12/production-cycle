@@ -190,6 +190,7 @@ impl PreferenceStore {
 }
 
 impl StatisticsPreferences {
+    #[cfg(not(feature = "server"))]
     pub fn new(paths:&crate::infrastructure::portable::Paths,network:&crate::infrastructure::network::NetworkRuntime)->Self{
         let shared=network.preferences_root();
         let authoritative=shared.clone().unwrap_or_else(||paths.data.join("preferences"));

@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById('xdb' + id);
-  const invoke = (name,args={})=>window.__TAURI__.core.invoke(name,args);
+  const invoke = (name,args={})=>window.ProductionServer?window.ProductionServer.invoke(name,args):window.__TAURI__.core.invoke(name,args);
   const labels={applied:'Применено',already_accounted:'Уже учтено',needs_review:'Требуется решение',rejected:'Отклонено'};
   const fields={title:'Название',executor:'Исполнитель',start:'Начало',deadline:'Срок',comment:'Комментарий',addressees:'Адресаты',status:'Статус',parentUid:'Вышестоящий этап',sort:'Порядок','$create':'Новый этап','$delete':'Удаление','$note':'Отдельное примечание',name:'Проект',orderNo:'Заказ',topic:'Тематика'};
   let mode='export', catalog=[], encoded='', plan=null, session=0, busy=false, firstRun=false;
@@ -103,11 +103,11 @@
   });
   $('Plan').onclick=guarded(async live=>{invalidate();const res=await invoke('exchange_preview',{...args(),addProfiles:addProfiles(),choices:choices()});if(!live())return;plan=res;details(res.plan.projects,$('PlanRows'));profileReport(res.plan.newProfiles,$('PlanRows'));$('Go').disabled=false;status('Проверьте изменения. Для записи введите ПИН и комментарий.')});
   $('Go').onclick=guarded(async live=>{
-    if(mode==='export'){const path=await invoke('exchange_export',{pin:$('Pin').value,passphrase:$('Pass').value});if(live()){status('Зашифрованный файл сохранён:\n'+path);$('Pin').value='';$('Pass').value=''}return}
+    if(mode==='export'){const path=await invoke('exchange_export',{pin:$('Pin').value,passphrase:$('Pass').value});if(live()){status((window.ProductionServer?'Файл передан браузеру для скачивания:\n':'Зашифрованный файл сохранён:\n')+path);$('Pin').value='';$('Pass').value=''}return}
     if(!plan)throw Error('Сначала проверьте изменения.');
     if(firstRun){
       await invoke('exchange_bootstrap_commit',{...args(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),adminId:Number($('Mapping').querySelector('[data-admin]').value),pin:$('Pin').value});
-      if(live()){status('База перенесена. Открывается вход под прежними профилями.');await invoke('local_logout');location.reload()}return
+      if(live()){status('База перенесена. Открывается вход под прежними профилями.');await invoke(window.ProductionServer?'network_logout':'local_logout');location.reload()}return
     }
     const result=await invoke('exchange_commit',{...args(),addProfiles:addProfiles(),choices:choices(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value});if(!live())return;
     details(result.projects,$('PlanRows'));profileReport(result.newProfiles,$('PlanRows'));plan=null;$('Go').disabled=true;$('Pin').value='';status('Приём записан.'+(result.backupWarning?' Резервная копия: '+result.backupWarning:''));
@@ -119,7 +119,7 @@
       for(const [accept,t] of [[true,'Принять предложенное'],[false,'Оставить действующее']]){const b=el('button',t);b.className='btn';b.onclick=guarded(async valid=>{await invoke('exchange_resolve',{op:r.op.id,revision:r.revision,accept,pin:$('Pin').value,comment:$('Comment').value});if(valid()){d.remove();$('Pin').value='';status('Решение записано.')}});d.append(b)}box.append(d)}
   });
   let noteEpoch=0, noteProject=null,noteStage=null;
-  function stageNotes(project,stage){noteEpoch++;noteProject=project;noteStage=stage;$('StageNotes').hidden=!window.ProductionDesktop||!project||!stage;$('StageNotes').open=false;$('NoteText').value='';$('NotePin').value='';$('NoteResult').textContent='';$('NoteList').replaceChildren();}
+  function stageNotes(project,stage){noteEpoch++;noteProject=project;noteStage=stage;$('StageNotes').hidden=!(window.ProductionDesktop||window.ProductionServer)||!project||!stage;$('StageNotes').open=false;$('NoteText').value='';$('NotePin').value='';$('NoteResult').textContent='';$('NoteList').replaceChildren();}
   async function showNotes(){const epoch=noteEpoch;const notes=await invoke('exchange_notes',{project:noteProject,stage:noteStage});if(epoch!==noteEpoch)return;
     $('NoteList').replaceChildren(...notes.map(n=>el('p',n.author+' · '+n.at.slice(0,10)+' — '+n.after)));}
   $('StageNotes').ontoggle=()=>{if($('StageNotes').open)showNotes().catch(e=>{$('NoteResult').textContent=String(e)})};

@@ -230,7 +230,6 @@ impl ProductionDb {
         let restore_result = (|| -> Result<(usize, usize, i64, String), String> {
             crate::vault::restore(&mut conn, &source).map_err(|error| error.to_string())?;
             initialize_schema(&conn).map_err(|error| error.to_string())?;
-            #[cfg(not(feature="server"))]
             conn.execute("UPDATE exchange_store SET generation=lower(hex(randomblob(16))) WHERE singleton=1",[]).map_err(|e|e.to_string())?;
             validate_connection(&conn)
         })();

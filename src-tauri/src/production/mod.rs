@@ -9,7 +9,7 @@ use tauri::State;
 use crate::infrastructure::network::NetworkRuntime;
 
 const MIGRATION: &str = include_str!("../../migrations/001_production_cycle.sql");
-pub(crate) const SCHEMA_VERSION: i64 = if cfg!(feature="server"){5}else{9};
+pub(crate) const SCHEMA_VERSION: i64 = 9;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 pub const OUT_HEADER: [&str; 9] = [
@@ -236,7 +236,6 @@ pub(crate) fn initialize_schema(conn:&Connection)->Result<()> {
         conn.execute_batch("ALTER TABLE production_cycle ADD COLUMN deleted_at TEXT NULL")?;
     }
     crate::audit::initialize_audit_schema(conn).map_err(ProductionError::Validation)?;
-    #[cfg(not(feature="server"))]
     {
         conn.execute_batch(include_str!("../../migrations/006_db_exchange.sql"))?;
         conn.execute_batch(include_str!("../../migrations/009_exchange_history.sql"))?;
@@ -250,19 +249,16 @@ impl ProductionDb {
     }
     pub fn open_with_backup_dir(path:&Path,backup_dir_override:Option<PathBuf>) -> Result<Self> {
         let existed=path.is_file()&&std::fs::metadata(path).map(|value|value.len()>0).unwrap_or(false);
-        #[cfg(not(feature="server"))]
         crate::vault::check_store_marker(path).map_err(ProductionError::Validation)?;
         crate::vault::migrate_plain(path).map_err(ProductionError::Validation)?;
         let conn=crate::vault::open(path, OpenFlags::default()).map_err(ProductionError::Validation)?;
         ensure_supported_schema(&conn)?;
-        #[cfg(not(feature="server"))]
         if backup_dir_override.is_none(){if let Some(parent)=path.parent(){crate::vault::protect_backup_history(&parent.join("backups")).map_err(ProductionError::Validation)?;}}
         let backup_dir=backup_dir_override.or_else(||path.parent().map(|parent|parent.join("backups")));
         if existed&&schema_needs_migration(&conn)?{
             if let Some(dir)=backup_dir.as_deref(){crate::backup::create_backup_from_connection(&conn,dir,"before-migration",true).map_err(ProductionError::Validation)?;}
         }
         initialize_schema(&conn)?;
-        #[cfg(not(feature="server"))]
         crate::vault::mark_store(path).map_err(ProductionError::Validation)?;
         Ok(Self{conn:Mutex::new(conn),backup_dir})
     }

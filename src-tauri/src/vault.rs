@@ -23,7 +23,7 @@ fn secret() -> Result<Option<&'static str>> {
         None => Err("Хранилище не разблокировано.".into()),
     }
 }
-#[cfg(windows)]
+#[cfg(all(windows, not(feature="server")))]
 pub fn unlock(confirm_new: bool) -> Result<()> {
     let phrase = crate::key_dialog::prompt(confirm_new)?;
     SECRET
@@ -33,6 +33,20 @@ pub fn unlock(confirm_new: bool) -> Result<()> {
 #[cfg(not(windows))]
 pub fn unlock(_confirm_new: bool) -> Result<()> {
     Err("Нативный комплект предназначен для Windows.".into())
+}
+
+/// The browser server accepts this phrase only from an operator on loopback.
+#[cfg(feature="server")]
+pub fn unlock_browser(path: &Path, phrase: Zeroizing<String>) -> Result<()> {
+    validate_phrase(&phrase)?;
+    if path.is_file() && !plaintext(path) && fs::metadata(path).map_err(|e|e.to_string())?.len() > 0 {
+        keyed(path, OpenFlags::SQLITE_OPEN_READ_ONLY, Some(&phrase))?;
+    }
+    if let Some(current) = SECRET.get() {
+        if current.as_str() == phrase.as_str() { return Ok(()); }
+        return Err("Хранилище уже разблокировано. Перезапустите сервер.".into());
+    }
+    SECRET.set(phrase).map_err(|_|"Хранилище уже открыто.".into())
 }
 
 pub fn keyed(path: &Path, flags: OpenFlags, pass: Option<&str>) -> Result<Connection> {

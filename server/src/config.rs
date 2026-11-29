@@ -15,6 +15,8 @@ pub struct Config {
     pub session_timeout_seconds: u64,
     #[serde(default)]
     pub allow_insecure_lan: bool,
+    #[serde(default)]
+    pub offline_workstation: bool,
 }
 
 pub fn io_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
@@ -71,11 +73,11 @@ impl Config {
             || public.query().is_some() || public.fragment().is_some() || public.port_or_known_default() != Some(listen.port()) {
             return Err("publicUrl должен задавать адрес сервера с тем же портом и протоколом, что listen/tls, без пути и пароля.".into());
         }
-        if !self.tls && !listen.ip().is_loopback() && !self.allow_insecure_lan {
-            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS; allowInsecureLan включается отдельно только для изолированной доверенной сети.".into());
+        if !self.tls && !listen.ip().is_loopback()  {
+            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS.".into());
         }
-        if self.max_clients != 3 || !(30..=3600).contains(&self.session_timeout_seconds) {
-            return Err("maxClients должен быть 3, sessionTimeoutSeconds — от 30 до 3600.".into());
+        if !(1..=15).contains(&self.max_clients) || !(30..=3600).contains(&self.session_timeout_seconds) {
+            return Err("maxClients должен быть от 1 до 15, sessionTimeoutSeconds — от 30 до 3600.".into());
         }
         Ok(())
     }

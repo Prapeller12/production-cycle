@@ -22,7 +22,6 @@ use crate::production::{
 #[path="audit/user_administration.rs"]
 pub(crate) mod user_administration;
 
-#[cfg(not(feature="server"))]
 #[path="audit/transfer_history.rs"]
 pub(crate) mod transfer_history;
 
@@ -523,11 +522,9 @@ pub(crate) fn authenticate_admin(conn: &Connection, user_id: i64, pin: &str) -> 
     authenticate(conn, user_id, pin, RoleRequirement::Admin).map(|_| ())
 }
 
-#[cfg(not(feature="server"))]
 pub(crate) fn exchange_signer(conn:&Connection,id:i64,pin:&str)->Result<SigningKey,String>{
     authenticate(conn,id,pin,RoleRequirement::AnySigner).map(|(_,key)|key)
 }
-#[cfg(not(feature="server"))]
 pub(crate) fn record_exchange(tx:&Transaction,id:i64,pin:&str,project:i64,comment:&str,before:Option<&ProductionSnapshot>,after:&ProductionSnapshot)->Result<(),String>{
     let (user,key)=authenticate(tx,id,pin,RoleRequirement::AnySigner)?;
     let message=validate_comment(comment,"Комментарий к обмену")?;
@@ -817,7 +814,6 @@ impl ProductionDb {
                 )?);
             }
         }
-        #[cfg(not(feature="server"))]
         crate::db_exchange::capture(&tx, project_id, previous.as_ref(), &persisted, &user.display_name, &signing_key)?;
         tx.commit().map_err(|e| e.to_string())?;
         drop(conn);
@@ -875,7 +871,6 @@ impl ProductionDb {
             })
             .map_err(|e| e.to_string())?;
         let mut events=rows.collect::<std::result::Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-        #[cfg(not(feature="server"))]
         transfer_history::append_summaries(&conn,project_id,&mut events)?;
         Ok(events)
     }
@@ -932,10 +927,7 @@ impl ProductionDb {
         let invalid_events=events.len()-valid_events+errors.iter().filter(|value|value.starts_with("Проект ")).count()+profile_log.errors.len();
         valid_events+=profile_log.valid;
         errors.extend(profile_log.errors);
-        #[cfg(not(feature="server"))]
         let (imported,archive_errors)=transfer_history::verify_archive(&conn,project_id)?;
-        #[cfg(feature="server")]
-        let (imported,archive_errors)=(0usize,Vec::<String>::new());
         let invalid_events=invalid_events+archive_errors.len();
         valid_events+=imported.saturating_sub(archive_errors.len());
         errors.extend(archive_errors);
@@ -1056,7 +1048,6 @@ pub fn attach_completion_confirmations(
             &&verify_event_signer(&conn,payload.actor_user_id,&payload.key_fingerprint,&public_key).is_ok();
         latest.entry(uid).or_insert_with(|| CompletionConfirmation { confirmer:payload.actor_name,key_fingerprint:payload.key_fingerprint,created_at:payload.created_at,document_type:payload.evidence_type.unwrap_or_default(),document_reference:payload.evidence_reference.unwrap_or_default(),comment:payload.comment,signature_valid });
     }
-    #[cfg(not(feature="server"))]
     transfer_history::append_confirmations(&conn,project_id,&mut latest)?;
     for row in &mut report.stages { row.completion_confirmation = latest.remove(&row.stage.uid); }
     Ok(())

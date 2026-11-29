@@ -6,7 +6,20 @@ mod http;
 mod service;
 mod launcher;
 mod excel_import;
+#[path = "../../src-tauri/src/vault.rs"]
 mod vault;
+#[path = "../../src-tauri/src/exchange_core.rs"]
+mod exchange_core;
+#[path = "../../src-tauri/src/exchange_file.rs"]
+mod exchange_file;
+#[path = "../../src-tauri/src/exchange_database.rs"]
+mod exchange_database;
+#[path = "../../src-tauri/src/db_exchange.rs"]
+mod db_exchange;
+#[path = "../../src-tauri/src/statistics_preferences.rs"]
+mod statistics_preferences;
+mod browser_context;
+use browser_context::{infrastructure, local_desktop};
 mod ui_preferences;
 #[path = "../../src-tauri/src/production/mod.rs"]
 mod production;
@@ -34,14 +47,19 @@ fn entry() -> Result<(), String> {
         .map(|a| PathBuf::from(&a[1]))
         .unwrap_or(std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("Нет папки EXE")?.to_path_buf());
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let config = config::Config::load(&root)?;
+    let mut config = config::Config::load(&root)?;
+    if args.iter().any(|arg|arg=="--offline-workstation"){
+        config.listen="127.0.0.1:8081".into();
+        config.public_url="http://127.0.0.1:8081".into();
+        config.tls=false;config.offline_workstation=true;config.data_directory="offline-data".into();
+    }
     if args.iter().any(|a| a == "--init") {
         config.prepare_tls(&root)?;
         println!("Конфигурация проверена. Адрес: {}", config.public_url);
         return Ok(());
     }
     if let Some(pair) = args.windows(2).find(|a| a[0] == "--import-database") {
-        return config.import_database(&root, &PathBuf::from(&pair[1]));
+        let _ = pair; return Err("Перенесите базу через окно первичной настройки или «Экспорт/импорт базы».".into());
     }
     if args.iter().any(|a| a == "--check") {
         return launcher::check(&root, &config);
