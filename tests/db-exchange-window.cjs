@@ -39,16 +39,36 @@ const run=async()=>{
     await page.locator('#networkLoginUser').selectOption(String(reviewer.id));
     await page.locator('#networkLoginPin').fill('682073');await page.locator('#networkLoginBtn').click();
     await page.locator('#personalPinBtn').waitFor({state:'visible'});
-    await page.evaluate(async id=>{
+    const proof=await page.evaluate(async id=>{
       const call=(n,a)=>window.__TAURI__.core.invoke(n,a),rows=await call('production_list_projects');
       const projectId=rows[0].projectId,snapshot=await call('production_load_snapshot_by_id',{projectId});
       snapshot.stages.find(s=>s.uid==='ui-stage').comment='Изменено на новом компьютере';
+      const saved=await call('audit_save_snapshot',{snapshot,userId:id,pin:'682073',comment:'Подпись после переноса',evidence:null});
+      const events=await call('audit_list_events',{projectId});
+      return {signed:events.find(e=>e.eventId===saved.changeEventId),act:events.find(e=>e.evidenceReference==='Акт №707')};
+    },reviewer.id);
+    assert.equal(proof.signed?.keyFingerprint,reviewer.keyFingerprint);
+    assert.equal(proof.signed?.actorName,'Контролёр актов');
+    assert.equal(proof.act?.comment,'Подписанные реквизиты');
+    console.log('Empty workstation restored: wrong administrator PIN rolled back. Original reviewer logged in and signed with the original key; signed act retained.');
+    return;
+  }
+  await page.locator('#newAuditUserName').waitFor({state:'visible'});
+  await page.locator('#newAuditUserName').fill('Испытатель');
+  await page.locator('#newAuditUserPin').fill(pin);
+  await page.locator('#newAuditUserPinConfirm').fill(pin);
+  await page.locator('#createAuditUserBtn').click();
+  await page.locator('#personalPinBtn').waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#auditUserError .ok')?.textContent.includes('Испытатель'));
+  if(!isShared){
+    const originalFingerprint=await page.evaluate(async pin=>{
+      const call=(n,a)=>window.__TAURI__.core.invoke(n,a);
+      const user=(await call('audit_list_users'))[0];
       const reviewer=await call('audit_create_user',{input:{displayName:'Контролёр актов',pin:'682073',role:'reviewer',adminUserId:user.id,adminPin:pin}});
       const first={uid:'ui-stage',seq:1,sort:1,parentUid:null,title:'Контроль',executor:'Сборка',addressees:'ОТК',start:'2026-12-01',deadline:'2026-12-15',status:'new',comment:''};
       const second={...first,uid:'ui-done',seq:2,sort:2,title:'Приёмка',status:'done'};
       await call('audit_save_snapshot',{snapshot:{project:{name:'Проверка обмена',orderNo:'005',initiator:'Цех',executor:'ОТК',enterprise:'Завод',start:'2026-12-01',deadline:'2026-12-31'},stages:[first,second],nextSeq:3},userId:user.id,pin,comment:'Испытание',evidence:{documentType:'Акт приёмки',documentReference:'Акт №707',comment:'Подписанные реквизиты',stageUids:['ui-done']}});
       return reviewer.keyFingerprint;
-
     },pin);
     fs.writeFileSync(path.join(work,'reviewer-fingerprint.txt'),originalFingerprint);
   }
