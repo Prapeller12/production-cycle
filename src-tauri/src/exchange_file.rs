@@ -15,10 +15,23 @@ pub fn write(path: &Path, p: &Packet, signature: &str, pass: &str) -> R<()> {
     let tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Нет папки назначения.")?)
         .map_err(err)?;
     let mut c = vault::keyed(tmp.path(), OpenFlags::SQLITE_OPEN_READ_WRITE, Some(pass))?;
-    if let Some(image)=&p.image {image.write_new(&mut c)?;}
+    if let Some(image) = &p.image {
+        image.write_new(&mut c)?;
+    }
     c.execute_batch("PRAGMA journal_mode=DELETE; CREATE TABLE exchange_header(header TEXT NOT NULL,signature TEXT NOT NULL); CREATE TABLE projects(position INTEGER PRIMARY KEY,body TEXT NOT NULL);").map_err(err)?;
     let tx = c.transaction().map_err(err)?;
-    let header = Packet {format:p.format.clone(),id:p.id.clone(),kind:p.kind.clone(),store:p.store.clone(),epoch:p.epoch.clone(),exporter:p.exporter.clone(),key:p.key.clone(),parts:vec![],image:None,image_hash:p.image_hash.clone()};
+    let header = Packet {
+        format: p.format.clone(),
+        id: p.id.clone(),
+        kind: p.kind.clone(),
+        store: p.store.clone(),
+        epoch: p.epoch.clone(),
+        exporter: p.exporter.clone(),
+        key: p.key.clone(),
+        parts: vec![],
+        image: None,
+        image_hash: p.image_hash.clone(),
+    };
     tx.execute(
         "INSERT INTO exchange_header VALUES(?,?)",
         params![serde_json::to_string(&header).map_err(err)?, signature],
@@ -50,12 +63,12 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
     if v > SCHEMA_VERSION {
         return Err("База создана более новой версией программы.".into());
     }
-    let sql=if table_has_column(c,"production_cycle","deleted_at").map_err(err)? {
+    let sql = if table_has_column(c, "production_cycle", "deleted_at").map_err(err)? {
         "SELECT id FROM production_cycle WHERE deleted_at IS NULL ORDER BY id LIMIT 1001"
-    }else{"SELECT id FROM production_cycle ORDER BY id LIMIT 1001"};
-    let mut s = c
-        .prepare(sql)
-        .map_err(err)?;
+    } else {
+        "SELECT id FROM production_cycle ORDER BY id LIMIT 1001"
+    };
+    let mut s = c.prepare(sql).map_err(err)?;
     let ids = s
         .query_map([], |r| r.get::<_, i64>(0))
         .map_err(err)?
@@ -139,7 +152,9 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         return Err("Копия повреждена.".into());
     }
     if !ordinary(&c, "exchange_header")? {
-        if ordinary(&c,"projects")? {return Err("В файле полной базы отсутствует подписанный заголовок.".into());}
+        if ordinary(&c, "projects")? {
+            return Err("В файле полной базы отсутствует подписанный заголовок.".into());
+        }
         return legacy(&c, hash(raw));
     }
     if plain || !ordinary(&c, "projects")? {
@@ -151,15 +166,23 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         })
         .map_err(err)?;
     let mut p: Packet = serde_json::from_str(&header).map_err(err)?;
-    let complete=p.complete();
-    if (!complete && p.format!="production-cycle-exchange-1")
-        || !["assignment","changes","receipt"].contains(&p.kind.as_str())
-        || complete!=p.image_hash.is_some() || !p.parts.is_empty(){
+    let complete = p.complete();
+    if (!complete && p.format != "production-cycle-exchange-1")
+        || !["assignment", "changes", "receipt"].contains(&p.kind.as_str())
+        || complete != p.image_hash.is_some()
+        || !p.parts.is_empty()
+    {
         return Err("Версия файла обмена не поддерживается.".into());
     }
-    if !complete && raw.len()>LEGACY_LIMIT{return Err("Файл прежнего формата превышает 48 МиБ.".into())}
-    let sql=if complete{"SELECT body FROM projects ORDER BY position"}else{"SELECT body FROM projects ORDER BY position LIMIT 1001"};
-    let mut stmt=c.prepare(sql).map_err(err)?;
+    if !complete && raw.len() > LEGACY_LIMIT {
+        return Err("Файл прежнего формата превышает 48 МиБ.".into());
+    }
+    let sql = if complete {
+        "SELECT body FROM projects ORDER BY position"
+    } else {
+        "SELECT body FROM projects ORDER BY position LIMIT 1001"
+    };
+    let mut stmt = c.prepare(sql).map_err(err)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
     let mut projects = std::collections::HashSet::new();
     let mut seen = std::collections::HashSet::new();
@@ -182,18 +205,32 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
     }
     verify(&p.key, &sig, &p)?;
     if complete {
-        let image=crate::exchange_database::Image::read(&c)?;
-        if p.image_hash.as_deref()!=Some(image.digest()?.as_str()){
+        let image = crate::exchange_database::Image::read(&c)?;
+        if p.image_hash.as_deref() != Some(image.digest()?.as_str()) {
             return Err("Подпись не соответствует содержимому полной базы.".into());
         }
-        let version:i64=c.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
-        if version!=SCHEMA_VERSION{return Err("Версия полной базы не поддерживается этой сборкой.".into())}
-        let audit=crate::production::ProductionDb::verify_stored_audit(&c,None)?;
-        if !audit.errors.is_empty(){return Err(format!("Не удалось подтвердить исходный журнал: {}",audit.errors[0]));}
-        let mut history=image.project_proofs()?;
-        for proofs in history.values(){crate::audit::transfer_history::verify_chain(proofs)?;}
-        for part in &mut p.parts {part.history=history.remove(&part.guid).unwrap_or_default();}
-        p.image=Some(image);
+        let version: i64 = c
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(err)?;
+        if version != SCHEMA_VERSION {
+            return Err("Версия полной базы не поддерживается этой сборкой.".into());
+        }
+        image.validate_profiles(&p.key, &p.exporter)?;
+        let audit = crate::production::ProductionDb::verify_stored_audit(&c, None)?;
+        if !audit.errors.is_empty() {
+            return Err(format!(
+                "Не удалось подтвердить исходный журнал: {}",
+                audit.errors[0]
+            ));
+        }
+        let mut history = image.project_proofs()?;
+        for proofs in history.values() {
+            crate::audit::transfer_history::verify_chain(proofs)?;
+        }
+        for part in &mut p.parts {
+            part.history = history.remove(&part.guid).unwrap_or_default();
+        }
+        p.image = Some(image);
     }
     if !complete && p.parts.is_empty() {
         return Err("Нет проектов для обмена.".into());

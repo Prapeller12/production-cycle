@@ -78,8 +78,12 @@
   $('Pass').oninput=invalidate;
   $('Inspect').onclick=guarded(async live=>{
     invalidate();$('Plan').hidden=true;$('Mapping').replaceChildren();const f=$('File').files[0];if(!f||f.size>256*1024*1024)throw Error('Выберите файл до 256 МиБ.');
-    const buffer=await f.arrayBuffer();if(!live())return;
-    const bytes=new Uint8Array(buffer),parts=[];for(let i=0;i<bytes.length;i+=8192)parts.push(String.fromCharCode(...bytes.subarray(i,i+8192)));encoded=btoa(parts.join(''));
+    const url=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(Error('Не удалось прочитать выбранный файл.'));reader.readAsDataURL(f);
+    });
+    if(!live()||$('File').files[0]!==f)return;
+    encoded=url.slice(url.indexOf(',')+1);
     if(firstRun){const res=await invoke('exchange_bootstrap_preview',args());if(live())bootPreview(res);return}
     const res=await invoke('exchange_preview',{...args(),choices:null});if(!live())return;
     catalog=res.complete?[]:await invoke('production_list_projects');if(!live())return;
@@ -90,7 +94,7 @@
     if(res.complete&&res.isAdmin)checkbox('Добавить отсутствующие профили из этой базы с прежними ПИН и ролями.','profiles',box).onchange=invalidate;
     for(const p of res.projects){const l=el('label',p.name+' · заказ '+p.order+' · этапов '+p.stages);const s=el('select');s.dataset.guid=p.guid;
       s.append(new Option('Пропустить',-1));
-      if(p.removed){s.disabled=true;s.value='-1';l.append(el('span','Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}
+      if(p.removed){s.disabled=true;s.value='-1';l.append(el('span',p.skipReason||'Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}
       if(res.complete){s.append(new Option(p.target==null?'Будет создан':'Будет обновлён',p.target??0));s.value=String(p.target??0);s.hidden=true;l.append(el('span',s.selectedOptions[0].text),s);box.append(l);continue}
       if(p.target==null){s.append(new Option('Создать самостоятельный проект',0));for(const a of catalog)s.append(new Option(a.name+' · '+a.orderNo+' · № '+a.projectId,a.projectId));s.value='-1'}
       else{s.append(new Option('Обновить связанный проект № '+p.target,p.target));s.value=String(p.target)}
