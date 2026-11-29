@@ -1,4 +1,4 @@
-param([ValidateSet('prepare','desktop','tls','edge','chrome','firefox','yandex','roundtrip')][string]$Phase='prepare')
+param([ValidateSet('prepare','desktop','tls','edge','chrome','firefox','yandex','roundtrip','pdf')][string]$Phase='prepare')
 $ErrorActionPreference='Stop'
 $work=Join-Path $env:RUNNER_TEMP 'production-cycle-browser-tests'
 $evidence=Join-Path $env:GITHUB_WORKSPACE 'dist/browser-evidence'
@@ -31,15 +31,18 @@ if($Phase -eq 'tls'){
   . ./scripts/browser/browsers.ps1
   return
 }
-if($Phase -ne 'roundtrip'){
+if($Phase -eq 'roundtrip'){
+  Copy-Item "$work/chrome.pcdb" "$work/roundtrip.pcdb" -Force
+  node tests/db-exchange-window.cjs $native seed $work
+  if($LASTEXITCODE){throw 'Native EXE failed to restore the file exported by the browser'}
+  return
+}
+if($Phase -ne 'pdf'){
   if($Phase -eq 'yandex'){. ./scripts/browser/browsers.ps1 -InstallYandex}
   node tests/browser-parity/accept.cjs $kit $work $evidence $Phase
   if($LASTEXITCODE){throw "$Phase acceptance failed"}
   return
 }
-Copy-Item "$work/chrome.pcdb" "$work/roundtrip.pcdb" -Force
-node tests/db-exchange-window.cjs $native seed $work
-if($LASTEXITCODE){throw 'Native EXE failed to restore the file exported by the browser'}
 python -m pip install --disable-pip-version-check pymupdf==1.26.7
 if($LASTEXITCODE){throw 'PDF verification tools failed'}
 python tests/browser-parity/pdf.py $evidence

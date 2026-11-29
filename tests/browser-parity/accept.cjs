@@ -42,8 +42,13 @@ async function run(name,binary,puppeteer){
     if(name==='yandex'){
       try{browser=await require('./yandex.cjs').launchYandexWindow(puppeteer,binary,temp,downloadDir,url)}
       catch(error){displayMode='headless';console.log('Yandex window automation: '+error.message+' Checking the installed browser in headless mode.')}
+      if(!browser){
+        try{
+          browser=await puppeteer.launch({browser:'chrome',executablePath:binary,headless:true,pipe:true,ignoreDefaultArgs:['--hide-scrollbars'],waitForInitialPage:false,timeout:25000,protocolTimeout:25000,downloadBehavior:{policy:'allow',downloadPath:downloadDir},args:['--no-first-run','--disable-background-networking','--disable-sync']});
+        }catch(error){console.log('Yandex automation pipe: '+error.message+' Retrying with the browser debugger port.')}
+      }
     }
-    if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
+    if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:name==='yandex'?['--hide-scrollbars']:undefined,waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
     page.on('request',r=>{if(requests.length===100)requests.shift();requests.push('GET/POST '+r.url().split('/').slice(3).join('/'))});
@@ -144,7 +149,16 @@ async function run(name,binary,puppeteer){
     assert.deepEqual(errors,[]);
     const result={browser:name,displayMode,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
-  }catch(e){if(page){console.error('Stage',step,await page.evaluate(()=>({url:location.href,ready:document.readyState,htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({})),errors,requests.slice(-35));await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});}throw e}
+  }catch(error){
+    const info={step,message:error.message,errors,requests:requests.slice(-35)};
+    if(page){
+      info.document=await page.evaluate(()=>({url:location.href,ready:document.readyState,htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({}));
+    }
+    fs.writeFileSync(path.join(proof,name+'-error.json'),JSON.stringify(info,null,2));
+    console.error('Stage',step,info);
+    if(page)await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});
+    throw error;
+  }
   finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}
 }
 (async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of selectedBrowser?[selectedBrowser]:['edge','chrome','firefox','yandex']){try{const bin=process.env['PC_'+name.toUpperCase()];if(!bin)throw Error('Branded browser could not be installed');await run(name,bin,p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});

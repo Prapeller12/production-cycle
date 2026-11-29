@@ -5,6 +5,7 @@ async function launchYandexWindow(puppeteer,binary,work,downloadPath,startUrl){
   const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
   const profile=path.join(work,'yandex-visible-profile');fs.mkdirSync(profile,{recursive:true});
   const process=spawn(binary,['--user-data-dir='+profile,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','--no-first-run','--no-default-browser-check',startUrl],{stdio:'ignore'});
+  process.unref();
   try{
     const deadline=Date.now()+22000;
     while(Date.now()<deadline){
@@ -15,7 +16,7 @@ async function launchYandexWindow(puppeteer,binary,work,downloadPath,startUrl){
       }
       await new Promise(resolve=>setTimeout(resolve,160));
     }
-    throw Error('Visible Yandex did not expose its local browser automation port.');
+    throw Error('Visible Yandex did not expose its local browser automation port (launcher exit '+process.exitCode+').');
   }catch(error){if(process.exitCode===null)process.kill();throw error}
 }
 module.exports={launchYandexWindow};
