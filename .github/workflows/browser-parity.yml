@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -27,21 +27,21 @@ jobs:
           restore-keys: |
             browser-schema9-${{ runner.os }}-
             browser-server-windows-2022-
-      - name: Resolve Rust dependencies
-        run: cargo metadata --manifest-path server/Cargo.toml --format-version 1 --offline > $null
-        continue-on-error: true
       - name: Build browser server and run signed database tests
         shell: pwsh
         run: |
-          cargo test --release --manifest-path server/Cargo.toml
+          cargo test --locked --release --manifest-path server/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --release --manifest-path server/Cargo.toml
+          cargo build --locked --release --manifest-path server/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/cache/save@v4
         if: always()
         with:
-          name: resolved-browser-lock
-          path: server/Cargo.lock
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-schema9-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}-${{ github.run_id }}
       - uses: actions/download-artifact@v4
         with:
           name: ProductionCycle-Windows-x64

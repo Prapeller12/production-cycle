@@ -25,6 +25,6 @@ pub mod infrastructure {
             pub fn with_write<T>(&self,_db:&ProductionDb,op:impl FnOnce()->Result<T,String>)->Result<T,String>{op()}
         }
         pub fn is_local_disk(path:&Path)->bool{crate::config::local_path(path)}
-        pub use crate::http::{atomic_replace, atomic_write};
+        pub(crate) use crate::http::{atomic_replace, atomic_write};
     }
 }
