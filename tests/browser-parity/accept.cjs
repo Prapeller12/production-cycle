@@ -7,8 +7,26 @@ const source=path.join(temp,'roundtrip.pcdb'),filePass='QAFileTransfer729418',ad
 const fingerprint=fs.readFileSync(path.join(temp,'reviewer-fingerprint.txt'),'utf8');
 async function freePort(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 async function until(f,msg){const end=Date.now()+60000;while(Date.now()<end){if(await f())return;await sleep(120)}throw Error(msg)}
-async function fill(page,selector,value){await page.$eval(selector,(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));},value)}
-async function click(page,selector){await page.$eval(selector,el=>{if(el.disabled)throw Error('Disabled '+el.id);el.click();});}
+async function fill(page,selector,value){
+  await page.waitForSelector(selector);
+  await page.evaluate((s,v)=>{const el=document.querySelector(s);el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));},selector,value);
+}
+async function click(page,selector){
+  await page.waitForSelector(selector);
+  await page.evaluate(s=>{const el=document.querySelector(s);if(el.disabled)throw Error('Disabled '+el.id);el.click();},selector);
+}
+async function completeDownload(directory,match,expected){
+  let lastSize=-1,finished;
+  await until(()=>{
+    const entries=fs.readdirSync(directory);
+    const name=entries.find(match);
+    if(!name||entries.some(s=>s.endsWith('.part')||s.endsWith('.crdownload')))return false;
+    const file=path.join(directory,name),size=fs.statSync(file).size;
+    if(size>0&&(!expected||size===expected)&&size===lastSize){finished=file;return true}
+    lastSize=size;return false;
+  },'Browser did not finish saving the requested file');
+  return fs.readFileSync(finished);
+}
 async function openExchange(page){await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});await page.waitForSelector('#exchangeDbModal.open');}
 const call=(page,name,args={})=>page.evaluate((n,a)=>window.ProductionServer.invoke(n,a),name,args);
 async function run(name,binary,puppeteer){
@@ -17,17 +35,17 @@ async function run(name,binary,puppeteer){
   const trust=tls.prepare(root);
   const exe=path.join(root,'production-cycle-server.exe'),host=spawn(exe,['--root',root,'--serve'],{stdio:['ignore','pipe','pipe']});
   let startup='';host.stdout.on('data',s=>startup+=s);host.stderr.on('data',s=>startup+=s);
-  let browser,page,step='start',errors=[],requests=[];
+  let browser,page,step='start',errors=[],requests=[],downloadBytes=0;
   try{
     await until(async()=>{if(host.exitCode!==null)throw Error('Host stopped '+startup);try{return (await tls.request(url+'/health',trust.pem)).status===200}catch{return false}},'Server did not start '+startup);
     const downloadDir=path.join(temp,'downloads-'+name);fs.mkdirSync(downloadDir,{recursive:true});
-    browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
+    browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:['--hide-scrollbars'],...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
     page.on('request',r=>{if(requests.length===100)requests.shift();requests.push('GET/POST '+r.url().split('/').slice(3).join('/'))});
     page.on('pageerror',e=>errors.push(String(e.message||e)));
     page.on('response',response=>{
-      const resource=new URL(response.url());if(requests.length===100)requests.shift();requests.push(response.status()+' '+resource.pathname);
+      const resource=new URL(response.url());if(resource.pathname==='/api/download'&&response.ok())downloadBytes=Number(response.headers()['content-length']||0);if(requests.length===100)requests.shift();requests.push(response.status()+' '+resource.pathname);
       if(/\.(js|css|woff2?)$/.test(resource.pathname) && response.status()>=400){
         errors.push(response.status()+' '+resource.pathname);
       }
@@ -62,15 +80,11 @@ async function run(name,binary,puppeteer){
     step='layout';await openExchange(page);await layout(page,name,proof);
     step='download';
     await fill(page,'#xdbPass',filePass);await fill(page,'#xdbPin',adminPin);await click(page,'#xdbGo');
-    let fileName;
-    await until(()=>{fileName=fs.readdirSync(downloadDir).find(f=>/^ProductionCycle-[a-z0-9-]+\.pcdb$/i.test(f));return !!fileName},'Full database did not appear in browser downloads');
-    const exported=fs.readFileSync(path.join(downloadDir,fileName));
+    const exported=await completeDownload(downloadDir,f=>/^ProductionCycle-[a-z0-9-]+\.pcdb$/i.test(f),downloadBytes);
     assert.ok(exported.length>4096);assert.notEqual(Buffer.from(exported).subarray(0,16).toString(),'SQLite format 3\0');
     fs.writeFileSync(path.join(temp,name+'.pcdb'),Buffer.from(exported));
     await call(page,'save_statistics_file',{name:'statistics-stages.csv',text:'\uFEFFПроект;Этап\r\nТест;Контроль'});
-    const csvPath=path.join(downloadDir,'statistics-stages.csv');
-    await until(()=>fs.existsSync(csvPath),'No statistics CSV in browser downloads');
-    const csv=fs.readFileSync(csvPath);
+    const csv=await completeDownload(downloadDir,f=>f==='statistics-stages.csv',Buffer.byteLength('\uFEFFПроект;Этап\r\nТест;Контроль'));
     assert.equal(csv.toString('utf8'),'\uFEFFПроект;Этап\r\nТест;Контроль');
 
     step='idempotent import';
@@ -95,10 +109,16 @@ async function run(name,binary,puppeteer){
       await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     }
     step='statistics print';
-    await click(page,'#statisticsTab');await page.waitForSelector('#statisticsMount [data-action="print"]',{visible:true});
+    await click(page,'#statisticsTab');await page.waitForFunction(()=>document.querySelector('#statisticsMount [data-action="refresh"]:not([disabled])') && document.querySelector('#statisticsMount [data-widget]'));
+    await page.waitForSelector('#statisticsMount [data-action="print"]',{visible:true});
     await page.evaluate(()=>{window.qaPrint=false;window.print=()=>{window.qaPrint=document.body.classList.contains('print-statistics')}});
-    await click(page,'#statisticsMount [data-action="print"]');await page.waitForFunction(()=>window.qaPrint===true);
+    await page.click('#statisticsMount [data-action="print"]');await page.waitForFunction(()=>window.qaPrint===true);
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    let fieldRoundtrip=false;
+    if(name==='chrome'){
+      step='central to browser offline and back';
+      fieldRoundtrip=await require('./field.cjs').fieldRoundtrip({browser,central:page,kit:stage,temp,downloads:downloadDir,passphrase:filePass,admin,adminPin,reviewer,reviewPin,click,fill,call,until,completeDownload});
+    }
     step='administration and recovery';
     const template=await call(page,'production_excel_template');
     const imported=await call(page,'production_import_excel',{fileName:'Образец.xlsx',base64:template.base64});
@@ -114,7 +134,7 @@ async function run(name,binary,puppeteer){
     assert.equal(restored.projectCount,1);
     assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
     assert.deepEqual(errors,[]);
-    const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
+    const result={browser:name,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
   }catch(e){if(page){console.error('Stage',step,await page.evaluate(()=>({url:location.href,ready:document.readyState,htmlBytes:document.documentElement.outerHTML.length,body:document.body?.innerText.slice(0,650),scripts:[...document.scripts].slice(0,5).map(s=>s.src),title:document.title,status:document.querySelector('#xdbStatus')?.textContent,login:document.querySelector('#networkLoginStatus')?.textContent,stats:document.querySelector('#statisticsView')?.innerText.slice(0,400),errors:document.querySelector('output')?.textContent})).catch(()=>({})),errors,requests.slice(-35));await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});}throw e}
   finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}

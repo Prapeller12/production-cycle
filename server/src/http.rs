@@ -174,7 +174,7 @@ pub(crate) fn atomic_replace(temp:&Path,path:&Path)->Result<(),String>{
 }
 
 fn header(request:&Request,name:&str)->Option<String>{request.headers().iter().find(|h|h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h|h.value.as_str().to_string())}
-fn token(request:&Request)->String{header(request,"Cookie").unwrap_or_default().split(';').find_map(|v|{let (k,v)=v.trim().split_once('=')?;if k==COOKIE{Some(v.to_string())}else{None}}).unwrap_or_default()}
+fn token(request:&Request,cookie_name:&str)->String{header(request,"Cookie").unwrap_or_default().split(';').find_map(|v|{let (k,v)=v.trim().split_once('=')?;if k==cookie_name{Some(v.to_string())}else{None}}).unwrap_or_default()}
 fn response(body:Vec<u8>,status:u16,mime:&str)->Response<std::io::Cursor<Vec<u8>>>{
     let mut r=Response::from_data(body).with_status_code(StatusCode(status));
     for (key,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","same-origin"),("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")] {
@@ -224,7 +224,10 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         let exchange=path=="/api/exchange";
         let download=path=="/api/download";
         if !logout && ((!exchange && !download && path!="/api/invoke") || header(&request,"X-Production-Request").as_deref()!=Some("1") || !header(&request,"Content-Type").unwrap_or_default().starts_with("application/json")) {error(request,403,"Некорректный запрос приложения.");return;}
-        let token=token(&request);
+        // Browsers share cookies across ports. Central and offline workspaces can
+        // be open side by side on the same hostname and must keep distinct sessions.
+        let cookie_name=format!("{COOKIE}_{}",&runtime.instance[..16]);
+        let token=token(&request,&cookie_name);
         // An upload can take minutes on a remote workstation. Keep database access
         // serialized, but let other sessions read and save while bytes are arriving.
         let limit={
@@ -273,7 +276,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         match result{
             Ok(reply)=>{
                 let mut r=response(serde_json::to_vec(&json!({"ok":true,"result":reply.value})).unwrap_or_default(),200,"application/json; charset=utf-8");
-                if let Some(cookie)=reply.cookie{let secure=if config.tls{"; Secure"}else{""};let expiry=if cookie.is_empty(){"; Max-Age=0"}else{""};let value=format!("{COOKIE}={cookie}; Path=/api; HttpOnly; SameSite=Strict{secure}{expiry}");if let Ok(h)=Header::from_bytes("Set-Cookie",value){r.add_header(h);}}
+                if let Some(cookie)=reply.cookie{let secure=if config.tls{"; Secure"}else{""};let expiry=if cookie.is_empty(){"; Max-Age=0"}else{""};let value=format!("{cookie_name}={cookie}; Path=/api; HttpOnly; SameSite=Strict{secure}{expiry}");if let Ok(h)=Header::from_bytes("Set-Cookie",value){r.add_header(h);}}
                 let _=request.respond(r);
             }
             Err(message)=>error(request,400,&message),

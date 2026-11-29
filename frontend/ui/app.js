@@ -547,6 +547,7 @@ async function showStatistics(){
  if(!B.native()){$('statisticsMount').textContent='Статистика сохранённых проектов доступна в Windows-приложении.';return}
  if(!statisticsController)statisticsController=ProductionStatistics.create({
   container:$('statisticsMount'),backend:B,
+  sourceLabel:window.ProductionServer?(desktopLocal()?'Производственный цикл · автономная база':'Производственный цикл · сервер'):undefined,
   getSession:()=>({key:String(networkEpoch)+':'+(networkSessionUserId===null?'standalone':networkSessionUserId),ready:!networkMode||(networkSessionActive&&!networkTransition)}),
   openProject:(projectId,stageUid)=>loadProjectById(projectId,stageUid),
   download:(text,name)=>B.saveStatisticsFile(name,text),

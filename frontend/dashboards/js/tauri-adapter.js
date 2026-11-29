@@ -10,7 +10,7 @@
       const events=options.includeAudit===true?await invoke('audit_list_events',{projectId:null}):[];
       const after=await invoke('production_list_projects',{});
       if(stamp(before)!==stamp(after))throw Error('Данные менялись во время обновления. Повторите обновление.');
-      return {schemaVersion:1,source:{kind:'host',label:'Производственный цикл · Tauri',asOf:root.PCDomain.today(),generatedAt:new Date().toISOString(),consistent:false,auditAvailable:options.includeAudit===true},projects,events};
+      return {schemaVersion:1,source:{kind:'host',label:options.sourceLabel||'Производственный цикл · Tauri',asOf:root.PCDomain.today(),generatedAt:new Date().toISOString(),consistent:false,auditAvailable:options.includeAudit===true},projects,events};
     };
   }
   root.createTauriDashboardProvider=createTauriDashboardProvider;
