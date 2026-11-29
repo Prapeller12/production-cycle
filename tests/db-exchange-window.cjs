@@ -94,7 +94,7 @@ const run=async()=>{
     await page.locator('#xdbImportTab').click();await page.locator('#xdbFile').setInputFiles(path.join(work,'roundtrip.pcdb'));
     await page.locator('#xdbPass').fill(pass);await page.locator('#xdbInspect').click();
     await page.locator('#xdbMapping [data-trust]').check();await page.locator('#xdbMapping [data-profiles]').check();
-    await page.locator('#xdbPlan').click();await page.waitForFunction(()=>!document.querySelector('#xdbGo').disabled);
+    await page.locator('#xdbPlan').click();await page.waitForFunction(()=>document.querySelector('#xdbPlanRows').childElementCount>0);
     await page.locator('#xdbPin').fill(pin);await page.locator('#xdbComment').fill('Подтверждаю тестовый перенос');await page.locator('#xdbGo').click();
     await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Приём записан'));
     const projects=await page.evaluate(()=>window.__TAURI__.core.invoke('production_list_projects'));assert.equal(projects.length,1);assert.equal(projects[0].stageCount,2);

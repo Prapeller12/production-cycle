@@ -139,3 +139,13 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
 
 .hierarchy-switch{display:inline-flex;align-items:center;gap:6px;padding:4px 0;color:#3a4854;font-size:12px;white-space:nowrap;cursor:pointer}.hierarchy-switch input[type="checkbox"]{width:16px;height:16px;margin:0;accent-color:#245fae}
 #personalPinError:not(:empty){margin-top:8px;color:#a92122}
+
+#xdbFooter [hidden]{display:none!important}
+#xdbStatusHome{display:contents}
+#xdbGoHome:empty{display:none}
+#xdbFooter.exchange-update-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#xdbFooter.exchange-update-footer #xdbStatus{flex:1 1 240px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+@media(max-width:800px){
+  #xdbFooter.exchange-update-footer #xdbStatus{flex-basis:100%;text-align:left}
+  #xdbFooter.exchange-update-footer .btn{width:auto;flex:1 1 auto}
+}

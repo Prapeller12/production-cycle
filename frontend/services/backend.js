@@ -118,9 +118,9 @@
     if(!native())throw Error('Резервные копии доступны только в Windows-приложении.');
     return invoke('backup_create',{adminUserId:Number(adminUserId),adminPin});
   }
-  async function restoreBackup(fileName,adminUserId,adminPin){
+  async function restoreBackup(fileName,adminUserId,adminPin,expectedCreatedAt){
     if(!native())throw Error('Восстановление доступно только в Windows-приложении.');
-    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin});
+    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin,expectedCreatedAt});
   }
   async function networkStatus(){
     if(!native())return {enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};

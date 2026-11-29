@@ -17,7 +17,8 @@ use browser_vault::Host;
 pub struct App {
     mode: crate::infrastructure::network::NetworkRuntime,
     preferences: crate::statistics_preferences::StatisticsPreferences,
-    pub db: ProductionDb,
+    pub db: Arc<ProductionDb>,
+    backups: crate::backup_schedule::BackupSchedule,
     sessions: Sessions,
     data: PathBuf,
     failed: HashMap<String, (Instant, usize)>,
@@ -30,10 +31,11 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 
 impl App {
     fn open(data:PathBuf, config:&Config)->Result<Self,String>{
-        let db=ProductionDb::open(&data.join("production-cycle.db")).map_err(|e|e.to_string())?;
+        let db=Arc::new(ProductionDb::open(&data.join("production-cycle.db")).map_err(|e|e.to_string())?);
+        let backups=crate::backup_schedule::BackupSchedule::start(Arc::clone(&db))?;
         let preferences=crate::statistics_preferences::StatisticsPreferences::from_folders(data.join("preferences"),Ok(data.join("recovery/statistics-preferences")),!config.offline_workstation);
         let maximum=if config.offline_workstation{1}else{config.max_clients};
-        Ok(Self{db,sessions:Sessions::new(maximum,Duration::from_secs(config.session_timeout_seconds)),data,failed:HashMap::new(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
+        Ok(Self{db,backups,sessions:Sessions::new(maximum,Duration::from_secs(config.session_timeout_seconds)),data,failed:HashMap::new(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
     }
     fn signed_user(&mut self, token: &str) -> Result<AuditUserSummary, String> {
         let old=self.sessions.user(token)?.ok_or("Сначала создайте администратора программы.")?;
@@ -83,7 +85,7 @@ impl App {
         }
         let current = self.signed_user(token)?;
         if command.starts_with("statistics_preferences_"){return self.stats(command,&args,&current,token);}
-        if ["audit_verify_log","audit_authorize_admin","audit_admin_update_user","audit_admin_delete_user","audit_admin_user_statistics","audit_delete_project","backup_list","backup_create","backup_restore"].contains(&command) && current.role!="admin" {
+        if ["audit_verify_log","audit_authorize_admin","audit_admin_update_user","audit_admin_delete_user","audit_admin_user_statistics","audit_delete_project","backup_list","backup_schedule_status","backup_create","backup_restore"].contains(&command) && current.role!="admin" {
             return Err("Действие доступно только вошедшему администратору.".into());
         }
         let identity=match command {
@@ -131,13 +133,15 @@ impl App {
             }
             "audit_verify_log" => value(self.db.verify_audit_log(arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?,arg(&args,"projectId")?)?),
             "audit_replace_dictionary_value" => value(self.db.replace_dictionary_value_signed(arg(&args,"kind")?,&arg::<String>(&args,"fromValue")?,&arg::<String>(&args,"toValue")?,arg(&args,"userId")?,&arg::<String>(&args,"pin")?,&arg::<String>(&args,"comment")?)?),
-            "backup_list" => {
+            "backup_list" | "backup_schedule_status" => {
                 if !self.sessions.admin(token) { return Err("Список резервных копий доступен в административном интерфейсе.".into()); }
+                if command=="backup_schedule_status" {return value(json!({"intervalSeconds":crate::backup_schedule::INTERVAL.as_secs(),"lastError":self.backups.last_error()}));}
                 value(self.db.list_backups()?)
             }
             "backup_create" => value(self.db.create_backup_as_admin(arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?)?),
             "backup_restore" => {
-                let result=self.db.restore_backup_as_admin(&arg::<String>(&args,"fileName")?,arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?)?;
+                let seen: Option<String> = arg(&args,"expectedCreatedAt")?;
+                let result=self.db.restore_backup_if_current(&arg::<String>(&args,"fileName")?,arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?,seen.as_deref())?;
                 self.sessions.retain_current(token);
                 value(result)
             }

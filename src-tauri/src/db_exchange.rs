@@ -876,7 +876,7 @@ pub fn exchange_commit(
         tx.commit().map_err(err)?;
         drop(c);
         let mut result = result;
-        if let Err(e) = db.create_backup("exchange") {
+        if let Err(e) = db.backup_after_change("exchange") {
             result["backupWarning"] = json!(e);
         }
         Ok(result)

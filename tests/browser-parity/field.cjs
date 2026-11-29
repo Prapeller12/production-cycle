@@ -5,7 +5,7 @@ const {spawn,execFileSync}=require('node:child_process');
 // Both tabs deliberately use 127.0.0.1 in the same Chrome profile. Cookies are
 // host-scoped, so this also verifies that logging in offline preserves the server session.
 async function fieldRoundtrip(options){
-  const {browser,central,kit,temp,downloads,passphrase,admin,adminPin,reviewer,reviewPin,click,fill,call,until,completeDownload}=options;
+  const {browser,central,kit,temp,downloads,passphrase,admin,adminPin,reviewer,reviewPin,click,fill,call,until,completeDownload,openExchange}=options;
   const root=path.join(temp,'offline-from-chrome');
   fs.cpSync(kit,root,{recursive:true});
   const exe=path.join(root,'production-cycle-server.exe'),url='http://127.0.0.1:8081';
@@ -44,8 +44,14 @@ async function fieldRoundtrip(options){
     const discovered=await call(central,'exchange_preview',{...change,choices:null});
     const choices=discovered.projects.map(p=>({guid:p.guid,target:p.target??0,stageLinks:{}}));
     assert.ok(discovered.projects.every(p=>p.target>0&&!p.removed));
-    const preview=await call(central,'exchange_preview',{...change,choices,addProfiles:false});
-    await call(central,'exchange_commit',{...change,choices,addProfiles:false,token:preview.token,trust:true,pin:adminPin,comment:'Приём подписанного примечания'});
+    const incoming=path.join(temp,'signed-field-return.pcdb');fs.writeFileSync(incoming,downloaded);
+    await openExchange(central);await click(central,'#xdbImportTab');await (await central.$('#xdbFile')).uploadFile(incoming);
+    await fill(central,'#xdbPass',passphrase);await click(central,'#xdbInspect');await central.waitForSelector('#xdbPlan',{visible:true});
+    if(await central.$('#xdbMapping [data-trust]'))await click(central,'#xdbMapping [data-trust]');
+    await click(central,'#xdbPlan');await central.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Предпросмотр готов'));
+    const notesBefore=await call(central,'exchange_notes',{project:choices[0].target,stage});assert.ok(!notesBefore.some(note=>note.after===text));
+    await fill(central,'#xdbPin',adminPin);await fill(central,'#xdbComment','Приём подписанного примечания');await click(central,'#xdbGo');
+    await central.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Приём записан'));await click(central,'#xdbClose');
     const notes=await call(central,'exchange_notes',{project:discovered.projects[0].target,stage});
     const matches=notes.filter(note=>note.after===text&&note.author===worker.displayName);
     assert.equal(matches.length,1);assert.deepEqual(outside,[]);

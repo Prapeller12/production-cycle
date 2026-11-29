@@ -817,8 +817,8 @@ impl ProductionDb {
         crate::db_exchange::capture(&tx, project_id, previous.as_ref(), &persisted, &user.display_name, &signing_key)?;
         tx.commit().map_err(|e| e.to_string())?;
         drop(conn);
-        let (backup, backup_warning) = match self.create_backup("auto-save") {
-            Ok(value) => (Some(value), None),
+        let (backup, backup_warning) = match self.backup_after_change("auto-save") {
+            Ok(value) => (value, None),
             Err(error) => (None, Some(format!("Проект сохранён, но резервная копия не создана: {error}"))),
         };
         Ok(SignedSaveResult { project_id, base_revision, change_event_id, completion_event_ids, backup, backup_warning })
@@ -840,7 +840,7 @@ impl ProductionDb {
             "Проект удалён администратором без изменения статусов этапов.",None,None,&[change],&snapshot_hash(&project)?)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
-        let backup_warning=self.create_backup("auto-save").err().map(|e|format!("Проект удалён, но резервную копию создать не удалось: {e}"));
+        let backup_warning=self.backup_after_change("auto-save").err().map(|e|format!("Проект удалён, но резервную копию создать не удалось: {e}"));
         Ok(ProjectDeletionResult{project_id,event_id,backup_warning})
     }
 

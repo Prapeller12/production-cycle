@@ -1,4 +1,4 @@
-param([ValidateSet('prepare','desktop','tls','edge','chrome','firefox','yandex','roundtrip','pdf')][string]$Phase='prepare')
+param([ValidateSet('prepare','desktop','tls','edge','chrome','firefox','yandex','roundtrip','pdf','start-timer','check-timer')][string]$Phase='prepare')
 $ErrorActionPreference='Stop'
 $work=Join-Path $env:RUNNER_TEMP 'production-cycle-browser-tests'
 $evidence=Join-Path $env:GITHUB_WORKSPACE 'dist/browser-evidence'
@@ -16,6 +16,18 @@ if($Phase -eq 'prepare'){
   $nativeZip=Get-ChildItem "$env:RUNNER_TEMP/native-reference" -Recurse -File -Filter '*.zip'|Select-Object -First 1
   if(!$nativeZip -or (Get-FileHash -LiteralPath $nativeZip.FullName).Hash -ne '6A9D46BE6C5C9E4ABE7AD4BE89340E5284BCA73BAAEF679F18A44642E2FDE84A'){throw 'Reference EXE release ZIP checksum mismatch'}
   [IO.Compression.ZipFile]::ExtractToDirectory($nativeZip.FullName,$native)
+  return
+}
+if($Phase -eq 'start-timer'){
+  $arguments='tests/browser-parity/automatic-backup.cjs "'+$work+'" "'+$evidence+'"'
+  Start-Process -FilePath (Get-Command node).Source -ArgumentList $arguments -WindowStyle Hidden -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput "$work/timer-output.txt" -RedirectStandardError "$work/timer-errors.txt"
+  return
+}
+if($Phase -eq 'check-timer'){
+  $end=(Get-Date).AddMinutes(12)
+  while(!(Test-Path "$work/timed-backup-finished") -and (Get-Date) -lt $end){Start-Sleep -Seconds 3}
+  Get-Content "$work/timer-output.txt","$work/timer-errors.txt"
+  if(!(Test-Path "$work/timed-backup-finished") -or (Get-Content "$work/timed-backup-finished") -ne '0' -or !(Test-Path "$evidence/timed-backup.json")){throw 'Timed backup acceptance failed'}
   return
 }
 if($Phase -eq 'desktop'){

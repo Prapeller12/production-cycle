@@ -2,6 +2,7 @@
 
 mod config;
 mod sessions;
+mod backup_schedule;
 mod http;
 mod service;
 mod launcher;

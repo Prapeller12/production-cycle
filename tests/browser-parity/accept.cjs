@@ -84,6 +84,7 @@ async function run(name,binary,puppeteer){
     assert.equal((await events()).find(e=>e.eventId===save.changeEventId).keyFingerprint,fingerprint);
     await assert.rejects(call(page,'audit_delete_project',{projectId:pid,revision:save.baseRevision,pin:reviewPin}));
     await assert.rejects(call(page,'audit_create_user',{input:{displayName:'Проверка прав',pin:'392748',role:'reviewer',adminUserId:admin.id,adminPin}}));
+    await assert.rejects(call(page,'backup_list'));await assert.rejects(call(page,'backup_schedule_status'));
     step='preferred settings';
     const prefs=await call(page,'statistics_preferences_load');
     assert.ok(prefs.ownerToken);await assert.rejects(call(page,'statistics_preferences_clear_draft',{ownerToken:'outdated'}));
@@ -103,7 +104,9 @@ async function run(name,binary,puppeteer){
     step='idempotent import';
     await click(page,'#xdbImportTab');await (await page.$('#xdbFile')).uploadFile(source);await fill(page,'#xdbPass',filePass);await click(page,'#xdbInspect');await page.waitForSelector('#xdbPlan',{visible:true});
     if(await page.$('#xdbMapping [data-trust]'))await click(page,'#xdbMapping [data-trust]');
-    await click(page,'#xdbPlan');await page.waitForFunction(()=>!document.querySelector('#xdbGo').disabled);await fill(page,'#xdbPin',adminPin);await fill(page,'#xdbComment','Повторная загрузка исходной базы');await click(page,'#xdbGo');
+    assert.equal(await page.$eval('#xdbPlan',e=>e.textContent),'Обновить');
+    await click(page,'#xdbPlan');await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Предпросмотр готов'));
+    assert.ok(await page.$eval('#xdbGo',e=>e.disabled));await fill(page,'#xdbPin',adminPin);await fill(page,'#xdbComment','Повторная загрузка исходной базы');await click(page,'#xdbGo');
     await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Приём записан'));
     assert.equal((await call(page,'production_list_projects')).length,1);
     assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
@@ -130,7 +133,7 @@ async function run(name,binary,puppeteer){
     let fieldRoundtrip=false;
     if(name==='chrome'){
       step='central to browser offline and back';
-      fieldRoundtrip=await require('./field.cjs').fieldRoundtrip({browser,central:page,kit:stage,temp,downloads:downloadDir,passphrase:filePass,admin,adminPin,reviewer,reviewPin,click,fill,call,until,completeDownload});
+      fieldRoundtrip=await require('./field.cjs').fieldRoundtrip({browser,central:page,kit:stage,temp,downloads:downloadDir,passphrase:filePass,admin,adminPin,reviewer,reviewPin,click,fill,call,until,completeDownload,openExchange});
     }
     step='administration and recovery';
     const template=await call(page,'production_excel_template');
@@ -146,8 +149,17 @@ async function run(name,binary,puppeteer){
     const restored=await call(page,'backup_restore',{fileName:backup.fileName,adminUserId:admin.id,adminPin});
     assert.equal(restored.projectCount,1);
     assert.equal((await events()).filter(e=>e.evidenceReference==='Акт №707').length,1);
+    step='signed legacy import';
+    const signedUpdate=await require('./signed-update.cjs').legacyUpdate({page,temp,name,admin,adminPin,call,click,fill,openExchange,proof});
+    step='admin backup panel';
+    await click(page,'#auditBtn');await page.waitForSelector('#adminLoginModal.open');
+    await fill(page,'#adminLoginPin',adminPin);await click(page,'#confirmAdminLoginBtn');
+    await page.waitForSelector('#auditBackupsTab',{visible:true});await click(page,'#auditBackupsTab');
+    await page.waitForFunction(()=>document.querySelector('#backupPolicy').textContent.includes('10 минут')&&document.querySelector('[data-restore-backup="production-cycle_auto-save_latest.db"]'));
+    assert.ok(await page.$('[data-restore-backup="production-cycle_manual_latest.db"]'));
+    await page.screenshot({path:path.join(proof,name+'-admin-backups.png')});
     assert.deepEqual(errors,[]);
-    const result={browser:name,displayMode,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
+    const result={browser:name,displayMode,version:process.env['PC_'+name.toUpperCase()+'_VERSION'],engine:await browser.version(),userAgent:await page.evaluate(()=>navigator.userAgent),widths:screens,views:tabs,originalKey:fingerprint,act:'Акт №707',signed:true,signedUpdate,duplicateActs:0,archiveBytes:exported.length,print:true,fieldRoundtrip,excelStages:imported.snapshot.stages.length,restoredProjects:restored.projectCount,errors};
     fs.writeFileSync(path.join(proof,name+'-results.json'),JSON.stringify(result,null,2));console.log('BROWSER PASS '+JSON.stringify(result));
   }catch(error){
     const info={step,message:error.message,errors,requests:requests.slice(-35)};
