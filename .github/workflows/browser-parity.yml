@@ -5,12 +5,17 @@ on:
   pull_request:
     branches: [feature/offline-db-exchange-20261124]
   workflow_dispatch:
+concurrency:
+  group: browser-parity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
 jobs:
   native-regression:
     uses: ./.github/workflows/secure-exchange.yml
+    with:
+      regression_only: true
     permissions:
       contents: read
   windows:
@@ -22,12 +27,13 @@ jobs:
         with:
           node-version: '22'
       - uses: actions/cache/restore@v4
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             server/target
-          key: browser-schema9-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}-${{ github.run_id }}
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
           restore-keys: |
             browser-schema9-${{ runner.os }}-
             browser-server-windows-2022-
@@ -39,13 +45,13 @@ jobs:
           cargo build --locked --release --manifest-path server/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/cache/save@v4
-        if: always()
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             server/target
-          key: browser-schema9-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}-${{ github.run_id }}
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
       - uses: actions/download-artifact@v4
         with:
           name: ProductionCycle-Windows-x64
