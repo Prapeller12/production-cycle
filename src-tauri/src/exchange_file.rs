@@ -139,6 +139,7 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         return Err("Копия повреждена.".into());
     }
     if !ordinary(&c, "exchange_header")? {
+        if ordinary(&c,"projects")? {return Err("В файле полной базы отсутствует подписанный заголовок.".into());}
         return legacy(&c, hash(raw));
     }
     if plain || !ordinary(&c, "projects")? {
@@ -185,6 +186,10 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         if p.image_hash.as_deref()!=Some(image.digest()?.as_str()){
             return Err("Подпись не соответствует содержимому полной базы.".into());
         }
+        let version:i64=c.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
+        if version!=SCHEMA_VERSION{return Err("Версия полной базы не поддерживается этой сборкой.".into())}
+        let audit=crate::production::ProductionDb::verify_stored_audit(&c,None)?;
+        if !audit.errors.is_empty(){return Err(format!("Не удалось подтвердить исходный журнал: {}",audit.errors[0]));}
         let mut history=image.project_proofs()?;
         for proofs in history.values(){crate::audit::transfer_history::verify_chain(proofs)?;}
         for part in &mut p.parts {part.history=history.remove(&part.guid).unwrap_or_default();}

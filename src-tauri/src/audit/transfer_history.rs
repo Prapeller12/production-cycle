@@ -18,7 +18,7 @@ impl Proof {
         let mut digest=Sha256::new();
         digest.update(event.previous_hash.as_bytes());digest.update(self.payload.as_bytes());
         let fp=sha256_hex(&B64.decode(&self.key).map_err(err)?);
-        if self.seq<1 || event.event_id.is_empty() || event.project_id<1 || format!("{:x}",digest)!=self.hash
+        if self.seq<1 || event.event_id.is_empty() || event.project_id<1 || format!("{:x}",digest.finalize())!=self.hash
             || fp[..16].to_uppercase()!=event.key_fingerprint {
             return Err("Нарушена целостность подписанного события в файле.".into());
         }
