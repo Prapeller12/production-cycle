@@ -3,14 +3,14 @@
 pub mod local_desktop {
     use crate::audit::AuditUserSummary;
     use std::sync::{Mutex, MutexGuard};
-    pub struct LocalSession(Mutex<Option<AuditUserSummary>>);
+    pub struct LocalSession(Mutex<Option<AuditUserSummary>>, bool);
     impl LocalSession {
-        pub fn new(user: Option<AuditUserSummary>) -> Self { Self(Mutex::new(user)) }
+        pub fn new(user: Option<AuditUserSummary>) -> Self { let bootstrap=user.is_none(); Self(Mutex::new(user),bootstrap) }
         pub fn exchange_identity(&self) -> Result<MutexGuard<'_, Option<AuditUserSummary>>, String> {
             self.0.lock().map_err(|_| "Сеанс занят".into())
         }
         // This context is created for a bootstrap call only after the HTTP layer verifies its cookie.
-        pub fn is_bootstrapping(&self) -> bool { true }
+        pub fn is_bootstrapping(&self) -> bool { self.1 }
     }
 }
 pub mod infrastructure {

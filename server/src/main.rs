@@ -6,7 +6,6 @@ mod http;
 mod service;
 mod launcher;
 mod excel_import;
-#[path = "../../src-tauri/src/vault.rs"]
 mod vault;
 #[path = "../../src-tauri/src/exchange_core.rs"]
 mod exchange_core;
@@ -58,8 +57,8 @@ fn entry() -> Result<(), String> {
         println!("Конфигурация проверена. Адрес: {}", config.public_url);
         return Ok(());
     }
-    if let Some(pair) = args.windows(2).find(|a| a[0] == "--import-database") {
-        let _ = pair; return Err("Перенесите базу через окно первичной настройки или «Экспорт/импорт базы».".into());
+    if args.iter().any(|a| a == "--import-database") {
+        return Err("Перенесите базу через окно первичной настройки или «Экспорт/импорт базы».".into());
     }
     if args.iter().any(|a| a == "--check") {
         return launcher::check(&root, &config);

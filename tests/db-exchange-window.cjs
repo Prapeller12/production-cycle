@@ -77,6 +77,7 @@ const run=async()=>{
   await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
   await page.locator('#exchangeDbModal.open').waitFor();
   if(!isShared){
+    if(process.env.PC_COMPARE_DIR) await require('./browser-parity/layout.cjs').layout(page,'native',process.env.PC_COMPARE_DIR);
     assert.equal(await page.locator('#xdbExportPane select,#xdbExportPane input').count(),0);
     assert.equal(await page.locator('#xdbGo').innerText(),'Скачать базу');
     await page.locator('#xdbPass').fill(pass);await page.locator('#xdbPin').fill(pin);await page.locator('#xdbGo').click();

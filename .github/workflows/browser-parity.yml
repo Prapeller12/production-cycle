@@ -42,6 +42,12 @@ jobs:
         with:
           name: resolved-browser-lock
           path: server/Cargo.lock
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Windows-x64
+          path: ${{ runner.temp }}/native-reference
+          run-id: 46237979995
+          github-token: ${{ github.token }}
       - name: Package and exercise the shipped browser edition
         shell: pwsh
         run: ./scripts/browser/verify.ps1

@@ -26,7 +26,7 @@ impl App {
             _=>Err("Неизвестная операция обмена.".into())
         }
     }
-    pub(super) fn download(&mut self, args:&Value, token:&str)->Result<(std::fs::File,String),String>{
+    pub(super) fn download(&mut self, args:&Value, token:&str)->Result<(std::fs::File,String,tempfile::TempDir),String>{
         let session=LocalSession::new(Some(self.signed_user(token)?));
         let directory=tempfile::tempdir_in(&self.data).map_err(|e|e.to_string())?;
         let paths=crate::infrastructure::portable::Paths{exports:directory.path().to_owned()};
@@ -34,9 +34,7 @@ impl App {
         let path=std::path::Path::new(&name);
         let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
         let name=path.file_name().and_then(|v|v.to_str()).ok_or("Нет имени файла")?.to_owned();
-        // Windows and Unix allow the handle to be streamed after the temporary pathname is unlinked.
-        drop(directory);
-        Ok((file,name))
+        Ok((file,name,directory))
     }
     pub(super) fn stats(&self, command:&str, args:&Value, current:&AuditUserSummary, cookie:&str)->Result<Reply,String>{
         use sha2::{Digest,Sha256};

@@ -94,6 +94,7 @@ impl App {
         };
         if identity.is_some_and(|id|id.as_i64()!=Some(current.id)){return Err("Подтвердите действие под своим действующим профилем.".into());}
         match command {
+            "validate_statistics_export"=>{crate::statistics_preferences::validate_export(&arg::<String>(&args,"name")?,&arg::<String>(&args,"text")?)?;value(())},
             "local_change_personal_pin"=>value(self.db.change_personal_pin(current.id,&arg::<String>(&args,"currentPin")?,&arg::<String>(&args,"newPin")?)?),
             "audit_delete_project"=>value(self.db.delete_project_signed(arg(&args,"projectId")?,&arg::<String>(&args,"revision")?,current.id,&arg::<String>(&args,"pin")?)?),
             "audit_admin_update_user"=>value(self.db.update_audit_user(arg(&args,"input")?)?),
@@ -238,13 +239,14 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
             let parsed=serde_json::from_slice::<Value>(&bytes);
             let result=parsed.map_err(|_|"Неверный запрос скачивания.".to_string()).and_then(|args|app.download(&args,&token));
             match result {
-                Ok((file,name))=>{
+                Ok((file,name,directory))=>{
                     drop(state);
                     let mut r=Response::from_file(file);
                     for (key,val) in [("Content-Type","application/octet-stream".to_owned()),("Cache-Control","no-store".into()),("X-Content-Type-Options","nosniff".into()),("Content-Disposition",format!("attachment; filename=\"{name}\""))] {
                         if let Ok(h)=Header::from_bytes(key,val.as_bytes()){r.add_header(h);}
                     }
                     let _=request.respond(r);
+                    drop(directory);
                 }
                 Err(e)=>{if e.contains("PIN"){app.failed.entry(remote).or_insert((Instant::now(),0)).1+=1;}error(request,400,&e)}
             }
