@@ -2,9 +2,12 @@ name: Browser edition and Windows browser acceptance
 on:
   push:
     branches: [browser/full-db-parity-20261129]
+  pull_request:
+    branches: [feature/offline-db-exchange-20261124]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-2022
