@@ -1,3 +1,4 @@
+param([switch]$InstallYandex)
 $ErrorActionPreference='Stop'
 function Find-Browser($relative) {
  foreach ($base in @($env:ProgramFiles,${env:ProgramFiles(x86)},$env:LOCALAPPDATA)) {
@@ -8,7 +9,7 @@ $env:PC_EDGE=Find-Browser 'Microsoft/Edge/Application/msedge.exe'
 $env:PC_CHROME=Find-Browser 'Google/Chrome/Application/chrome.exe'
 $env:PC_FIREFOX=Find-Browser 'Mozilla Firefox/firefox.exe'
 $env:PC_YANDEX=Find-Browser 'Yandex/YandexBrowser/Application/browser.exe'
-if(!$env:PC_YANDEX){
+if(!$env:PC_YANDEX -and $InstallYandex){
  try {
  $setup=Join-Path $env:RUNNER_TEMP 'yandex-test-installer.exe'
  $downloaded=$false
@@ -37,7 +38,10 @@ if(!$env:PC_YANDEX){
 }
 foreach($key in @('EDGE','CHROME','FIREFOX','YANDEX')){
  $filename=[Environment]::GetEnvironmentVariable("PC_$key")
- if(!$filename -or !(Test-Path -LiteralPath $filename)){Write-Warning "Missing branded browser: $key";continue}
+ if(!$filename -or !(Test-Path -LiteralPath $filename)){
+  if($key -ne 'YANDEX' -or $InstallYandex){Write-Warning "Missing branded browser: $key"}
+  continue
+ }
  $info=(Get-Item -LiteralPath $filename).VersionInfo
  Write-Host "$key $($info.ProductName) $($info.ProductVersion)"
  [Environment]::SetEnvironmentVariable("PC_${key}_VERSION",$info.ProductVersion)

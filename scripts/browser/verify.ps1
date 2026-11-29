@@ -26,6 +26,7 @@ if($Phase -eq 'prepare'){
   return
 }
 if($Phase -ne 'roundtrip'){
+  if($Phase -eq 'yandex'){. ./scripts/browser/browsers.ps1 -InstallYandex}
   node tests/browser-parity/accept.cjs $kit $work $evidence $Phase
   if($LASTEXITCODE){throw "$Phase acceptance failed"}
   return

@@ -225,13 +225,22 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         let download=path=="/api/download";
         if !logout && ((!exchange && !download && path!="/api/invoke") || header(&request,"X-Production-Request").as_deref()!=Some("1") || !header(&request,"Content-Type").unwrap_or_default().starts_with("application/json")) {error(request,403,"Некорректный запрос приложения.");return;}
         let token=token(&request);
-        let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
-        let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
-        if exchange && app.sessions.user(&token).is_err(){error(request,403,"Войдите в программу.");return;}
-        let limit=if exchange {(crate::exchange_file::MAX as u64)*4/3+1024*1024} else if download{8192}else{MAX_BODY};
+        // An upload can take minutes on a remote workstation. Keep database access
+        // serialized, but let other sessions read and save while bytes are arriving.
+        let limit={
+            let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
+            let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
+            let connected=app.sessions.user(&token).is_ok();
+            if (exchange||download)&&!connected{error(request,403,"Войдите в программу.");return;}
+            if exchange {(crate::exchange_file::MAX as u64)*4/3+1024*1024}
+            else if download||!connected {8192}
+            else {MAX_BODY}
+        };
         if request.body_length().is_some_and(|n|n as u64>limit){error(request,413,"Файл превышает допустимый размер.");return;}
         let mut bytes=Vec::new();
         if request.as_reader().take(limit+1).read_to_end(&mut bytes).is_err()||bytes.len()as u64>limit {error(request,413,"Не удалось прочитать запрос в допустимом размере.");return;}
+        let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
+        let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
         let remote=request.remote_addr().map(|a|a.ip().to_string()).unwrap_or_default();
         app.failed.retain(|_,(time,_)|time.elapsed()<Duration::from_secs(60));
         if !logout && app.failed.get(&remote).is_some_and(|(_,n)|*n>=5){error(request,429,"Слишком много неверных ПИН. Повторите через минуту.");return;}

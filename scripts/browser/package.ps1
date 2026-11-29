@@ -8,7 +8,13 @@ Copy-Item config/server.json "$Stage/config/server.json"
 foreach($name in 'Common.ps1','Configure-Server.ps1','Install-Service.ps1','Remove-Service.ps1','Stop-Server.ps1'){Copy-Item "scripts/server/$name" "$Stage/scripts/server/$name"}
 Copy-Item docs/browser-start.txt "$Stage/КАК ЗАПУСТИТЬ.txt"
 [IO.File]::WriteAllText("$Stage/OFFLINE.cmd", "@echo off`r`nstart `"`" `"%~dp0production-cycle-server.exe`" --offline-workstation`r`n",[Text.Encoding]::ASCII)
-[IO.File]::WriteAllText("$Stage/BUILD.txt", "$env:GITHUB_SHA`nNative reference a091d229729330f8624ae7fc54ef765e39af871d`n",[Text.Encoding]::ASCII)
+$source=$env:GITHUB_SHA
+if($env:GITHUB_EVENT_NAME -eq 'pull_request'){
+ $event=Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+ $source=$event.pull_request.head.sha
+}
+if(!$source){$source=git rev-parse HEAD}
+[IO.File]::WriteAllText("$Stage/BUILD.txt","Browser source $source`nBuild checkout $env:GITHUB_SHA`nNative reference a091d229729330f8624ae7fc54ef765e39af871d`nWorkflow run $env:GITHUB_RUN_ID`n",[Text.Encoding]::ASCII)
 $parent=Split-Path $Archive -Parent
 New-Item -ItemType Directory -Path $parent -Force|Out-Null
 Compress-Archive -Path "$Stage/*" -DestinationPath $Archive -CompressionLevel Optimal
