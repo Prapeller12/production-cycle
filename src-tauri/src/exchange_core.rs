@@ -62,6 +62,9 @@ pub struct Part {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Signed>,
     pub results: Vec<Outcome>,
+    #[serde(skip)]
+    pub history: Vec<crate::audit::transfer_history::Proof>,
+
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Outcome {
@@ -79,6 +82,15 @@ pub struct Packet {
     pub exporter: String,
     pub key: String,
     pub parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_hash: Option<String>,
+    #[serde(skip)]
+    pub image: Option<crate::exchange_database::Image>,
+
+}
+pub const COMPLETE_FORMAT: &str = "production-cycle-exchange-2";
+impl Packet {
+    pub fn complete(&self) -> bool { self.format == COMPLETE_FORMAT }
 }
 pub fn verify<T: Serialize>(key: &str, sig: &str, obj: &T) -> R<()> {
     let raw: [u8; 32] = B64

@@ -23,26 +23,42 @@ const run=async()=>{
   });
   await page.waitForFunction(()=>window.ProductionDbExchange && window.__TAURI__?.core?.invoke);
   assert.equal(await page.evaluate(()=>Boolean(window.ProductionShared)),isShared);
-  await page.locator('#newAuditUserName').waitFor({state:'visible'});
-  await page.locator('#newAuditUserName').fill('Испытатель');
-  await page.locator('#newAuditUserPin').fill(pin);
-  await page.locator('#newAuditUserPinConfirm').fill(pin);
-  await page.locator('#createAuditUserBtn').click();
-  await page.locator('#personalPinBtn').waitFor({state:'visible'});
-  await page.waitForFunction(()=>document.querySelector('#auditUserError .ok')?.textContent.includes('Испытатель'));
-  if(!isShared){
-    await page.evaluate(async pin=>{
-      const call=(n,a)=>window.__TAURI__.core.invoke(n,a);
-      const user=(await call('audit_list_users'))[0];
-      await call('audit_save_snapshot',{snapshot:{project:{name:'Проверка обмена',orderNo:'005',initiator:'Цех',executor:'ОТК',enterprise:'Завод',start:'2026-12-01',deadline:'2026-12-31'},stages:[{uid:'ui-stage',seq:1,sort:1,parentUid:null,title:'Контроль',executor:'Сборка',addressees:'ОТК',start:'2026-12-01',deadline:'2026-12-15',status:'new',comment:''}],nextSeq:2},userId:user.id,pin,comment:'Испытание',evidence:null});
+  if(mode==='seed'){
+    await page.locator('#xdbFirstImport').click();
+    await page.locator('#xdbFile').setInputFiles(path.join(work,'roundtrip.pcdb'));
+    await page.locator('#xdbPass').fill(pass);await page.locator('#xdbInspect').click();
+    await page.locator('[data-admin]').waitFor();await page.locator('[data-trust]').check();
+    await page.locator('#xdbPin').fill('000000');await page.locator('#xdbGo').click();
+    await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Неверный PIN'));
+    assert.equal(await page.evaluate(async()=>(await window.__TAURI__.core.invoke('audit_list_users')).length),0);
+    await page.locator('#xdbPin').fill(pin);await page.locator('#xdbGo').click();
+    await page.locator('#networkLoginModal.open').waitFor();
+    const people=await page.evaluate(()=>window.__TAURI__.core.invoke('audit_list_users'));
+    const reviewer=people.find(u=>u.displayName==='Контролёр актов');
+    assert.equal(reviewer.keyFingerprint,fs.readFileSync(path.join(work,'reviewer-fingerprint.txt'),'utf8'));
+    await page.locator('#networkLoginUser').selectOption(String(reviewer.id));
+    await page.locator('#networkLoginPin').fill('682073');await page.locator('#networkLoginBtn').click();
+    await page.locator('#personalPinBtn').waitFor({state:'visible'});
+    await page.evaluate(async id=>{
+      const call=(n,a)=>window.__TAURI__.core.invoke(n,a),rows=await call('production_list_projects');
+      const projectId=rows[0].projectId,snapshot=await call('production_load_snapshot_by_id',{projectId});
+      snapshot.stages.find(s=>s.uid==='ui-stage').comment='Изменено на новом компьютере';
+      const reviewer=await call('audit_create_user',{input:{displayName:'Контролёр актов',pin:'682073',role:'reviewer',adminUserId:user.id,adminPin:pin}});
+      const first={uid:'ui-stage',seq:1,sort:1,parentUid:null,title:'Контроль',executor:'Сборка',addressees:'ОТК',start:'2026-12-01',deadline:'2026-12-15',status:'new',comment:''};
+      const second={...first,uid:'ui-done',seq:2,sort:2,title:'Приёмка',status:'done'};
+      await call('audit_save_snapshot',{snapshot:{project:{name:'Проверка обмена',orderNo:'005',initiator:'Цех',executor:'ОТК',enterprise:'Завод',start:'2026-12-01',deadline:'2026-12-31'},stages:[first,second],nextSeq:3},userId:user.id,pin,comment:'Испытание',evidence:{documentType:'Акт приёмки',documentReference:'Акт №707',comment:'Подписанные реквизиты',stageUids:['ui-done']}});
+      return reviewer.keyFingerprint;
+
     },pin);
+    fs.writeFileSync(path.join(work,'reviewer-fingerprint.txt'),originalFingerprint);
   }
   await page.reload();await page.waitForFunction(()=>window.ProductionDbExchange && document.querySelector('#importBtn') && !document.querySelector('#networkLoginModal')?.classList.contains('open'));
   // Dismiss the optional first-login guide if opened. Use the public menu event.
   await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
   await page.locator('#exchangeDbModal.open').waitFor();
   if(!isShared){
-    await page.locator('#xdbProjects input').first().check();
+    assert.equal(await page.locator('#xdbExportPane select,#xdbExportPane input').count(),0);
+    assert.equal(await page.locator('#xdbGo').innerText(),'Скачать базу');
     await page.locator('#xdbPass').fill(pass);await page.locator('#xdbPin').fill(pin);await page.locator('#xdbGo').click();
     await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('.pcdb'));
     const f=(await page.locator('#xdbStatus').innerText()).trim().split('\n').at(-1);assert.ok(fs.existsSync(f));fs.copyFileSync(f,path.join(work,'roundtrip.pcdb'));
@@ -50,11 +66,12 @@ const run=async()=>{
   }else{
     await page.locator('#xdbImportTab').click();await page.locator('#xdbFile').setInputFiles(path.join(work,'roundtrip.pcdb'));
     await page.locator('#xdbPass').fill(pass);await page.locator('#xdbInspect').click();
-    await page.locator('#xdbMapping select').first().selectOption('0');await page.locator('#xdbMapping input[type=checkbox]').check();
+    await page.locator('#xdbMapping [data-trust]').check();await page.locator('#xdbMapping [data-profiles]').check();
     await page.locator('#xdbPlan').click();await page.waitForFunction(()=>!document.querySelector('#xdbGo').disabled);
     await page.locator('#xdbPin').fill(pin);await page.locator('#xdbComment').fill('Подтверждаю тестовый перенос');await page.locator('#xdbGo').click();
     await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Приём записан'));
-    const projects=await page.evaluate(()=>window.__TAURI__.core.invoke('production_list_projects'));assert.equal(projects.length,1);assert.equal(projects[0].stageCount,1);
+    const projects=await page.evaluate(()=>window.__TAURI__.core.invoke('production_list_projects'));assert.equal(projects.length,1);assert.equal(projects[0].stageCount,2);
+    const acts=await page.evaluate(id=>window.__TAURI__.core.invoke('audit_list_events',{projectId:id}),projects[0].projectId);assert.ok(acts.some(e=>e.evidenceReference==='Акт №707'));
     assert.notEqual(fs.readFileSync(path.join(root,'shared/database/production-cycle.db')).subarray(0,16).toString(),'SQLite format 3\0');
   }
   if(!isShared){

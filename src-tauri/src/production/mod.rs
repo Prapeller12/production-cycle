@@ -9,7 +9,7 @@ use tauri::State;
 use crate::infrastructure::network::NetworkRuntime;
 
 const MIGRATION: &str = include_str!("../../migrations/001_production_cycle.sql");
-pub(crate) const SCHEMA_VERSION: i64 = if cfg!(feature="server"){5}else{8};
+pub(crate) const SCHEMA_VERSION: i64 = if cfg!(feature="server"){5}else{9};
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 pub const OUT_HEADER: [&str; 9] = [
@@ -237,7 +237,10 @@ pub(crate) fn initialize_schema(conn:&Connection)->Result<()> {
     }
     crate::audit::initialize_audit_schema(conn).map_err(ProductionError::Validation)?;
     #[cfg(not(feature="server"))]
-    conn.execute_batch(include_str!("../../migrations/006_db_exchange.sql"))?;
+    {
+        conn.execute_batch(include_str!("../../migrations/006_db_exchange.sql"))?;
+        conn.execute_batch(include_str!("../../migrations/009_exchange_history.sql"))?;
+    }
     conn.pragma_update(None,"user_version",SCHEMA_VERSION)?;
     Ok(())
 }

@@ -22,6 +22,10 @@ use crate::production::{
 #[path="audit/user_administration.rs"]
 pub(crate) mod user_administration;
 
+#[cfg(not(feature="server"))]
+#[path="audit/transfer_history.rs"]
+pub(crate) mod transfer_history;
+
 pub(crate) const MAX_ACTIVE_USERS: i64 = 15;
 pub(crate) const MAX_ADMINISTRATORS: i64 = 2;
 
@@ -870,8 +874,10 @@ impl ProductionDb {
                 })
             })
             .map_err(|e| e.to_string())?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
+        let mut events=rows.collect::<std::result::Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        #[cfg(not(feature="server"))]
+        transfer_history::append_summaries(&conn,project_id,&mut events)?;
+        Ok(events)
     }
 
     pub fn verify_audit_log(
@@ -922,7 +928,14 @@ impl ProductionDb {
         let invalid_events=events.len()-valid_events+errors.iter().filter(|value|value.starts_with("Проект ")).count()+profile_log.errors.len();
         valid_events+=profile_log.valid;
         errors.extend(profile_log.errors);
-        Ok(AuditVerificationReport { checked_events: events.len()+profile_log.checked, valid_events, invalid_events, chain_heads, errors, verified_at: Local::now().to_rfc3339() })
+        #[cfg(not(feature="server"))]
+        let (imported,archive_errors)=transfer_history::verify_archive(&conn,project_id)?;
+        #[cfg(feature="server")]
+        let (imported,archive_errors)=(0usize,Vec::<String>::new());
+        let invalid_events=invalid_events+archive_errors.len();
+        valid_events+=imported.saturating_sub(archive_errors.len());
+        errors.extend(archive_errors);
+        Ok(AuditVerificationReport { checked_events: events.len()+profile_log.checked+imported, valid_events, invalid_events, chain_heads, errors, verified_at: Local::now().to_rfc3339() })
     }
 
     pub fn replace_dictionary_value_signed(
@@ -1039,6 +1052,8 @@ pub fn attach_completion_confirmations(
             &&verify_event_signer(&conn,payload.actor_user_id,&payload.key_fingerprint,&public_key).is_ok();
         latest.entry(uid).or_insert_with(|| CompletionConfirmation { confirmer:payload.actor_name,key_fingerprint:payload.key_fingerprint,created_at:payload.created_at,document_type:payload.evidence_type.unwrap_or_default(),document_reference:payload.evidence_reference.unwrap_or_default(),comment:payload.comment,signature_valid });
     }
+    #[cfg(not(feature="server"))]
+    transfer_history::append_confirmations(&conn,project_id,&mut latest)?;
     for row in &mut report.stages { row.completion_confirmation = latest.remove(&row.stage.uid); }
     Ok(())
 }

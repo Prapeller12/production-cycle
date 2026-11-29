@@ -1,0 +1,196 @@
+//! The file contains a complete SQLCipher database. Only data from these native
+//! tables may be installed on a workstation. No SQL supplied by the file is run.
+use crate::{audit, exchange_core::{err, Packet, R}, production::initialize_schema};
+use rusqlite::{params, params_from_iter, types::{ToSql, ToSqlOutput, Value, ValueRef}, Connection};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+
+const TABLES: &[&str] = &[
+    "audit_user", "production_cycle", "production_stage", "audit_event", "audit_user_change",
+    "exchange_store", "exchange_project", "exchange_outbox", "exchange_inbox", "exchange_keys",
+    "exchange_mapping", "exchange_files", "exchange_issued", "exchange_delivery",
+    "exchange_note", "exchange_history", "sqlite_sequence",
+];
+
+#[derive(Clone, Debug, Serialize)]
+enum Cell { Null, Integer(i64), Text(String) }
+
+impl Cell {
+    fn text(&self) -> R<&str> {
+        match self { Self::Text(s) => Ok(s), _ => Err("Неверное текстовое поле архива.".into()) }
+    }
+    fn number(&self) -> R<i64> {
+        match self { Self::Integer(n) => Ok(*n), _ => Err("Неверное числовое поле архива.".into()) }
+    }
+}
+
+impl ToSql for Cell {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(match self {
+            Self::Null => ToSqlOutput::Owned(Value::Null),
+            Self::Integer(n) => ToSqlOutput::Owned(Value::Integer(*n)),
+            Self::Text(s) => ToSqlOutput::Borrowed(ValueRef::Text(s.as_bytes())),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Table { name: &'static str, columns: Vec<String>, rows: Vec<Vec<Cell>> }
+
+fn columns(c: &Connection, table: &str) -> R<Vec<String>> {
+    let ordinary: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table')", [table], |r|r.get(0)).map_err(err)?;
+    if !ordinary { return Err(format!("В архиве нет таблицы {table}.")); }
+    let mut q = c.prepare("SELECT name FROM pragma_table_info(?) ORDER BY name").map_err(err)?;
+    let list = q.query_map([table], |r|r.get::<_,String>(0)).map_err(err)?.collect::<Result<Vec<_>,_>>().map_err(err)?;
+    if list.is_empty() || list.iter().any(|s| !s.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_')) {
+        return Err(format!("Неизвестная структура таблицы {table}."));
+    }
+    Ok(list)
+}
+fn names(list: &[String]) -> String { list.iter().map(|s|format!("\"{s}\"")).collect::<Vec<_>>().join(",") }
+
+impl Table {
+    fn col(&self, name: &str) -> R<usize> {
+        self.columns.iter().position(|s|s==name).ok_or_else(||format!("Нет поля {}.{name}",self.name))
+    }
+    fn insert(&self,c:&Connection)->R<()> {
+        if columns(c,self.name)? != self.columns {return Err(format!("Структура {} отличается от версии программы.",self.name))}
+        let marks=vec!["?";self.columns.len()].join(",");
+        let mut ins=c.prepare(&format!("INSERT INTO {} ({}) VALUES ({marks})",self.name,names(&self.columns))).map_err(err)?;
+        for row in &self.rows {ins.execute(params_from_iter(row)).map_err(err)?;}
+        Ok(())
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Image { tables: Vec<Table> }
+impl Image {
+    pub fn read(c:&Connection)->R<Self>{
+        let mut tables=Vec::new();
+        for &name in TABLES {
+            let columns=columns(c,name)?;
+            // Integer or composite primary keys provide a stable order across copies.
+            let mut pk=c.prepare("SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk").map_err(err)?;
+            let order=pk.query_map([name],|r|r.get::<_,String>(0)).map_err(err)?.collect::<Result<Vec<_>,_>>().map_err(err)?;
+            let order=if order.is_empty(){"name".to_owned()}else{names(&order)};
+            let sql=format!("SELECT {} FROM {name} ORDER BY {order}",names(&columns));
+            let mut select=c.prepare(&sql).map_err(err)?;
+            let mut cursor=select.query([]).map_err(err)?;
+            let mut rows=Vec::new();
+            while let Some(row)=cursor.next().map_err(err)?{
+                let mut values=Vec::with_capacity(columns.len());
+                for i in 0..columns.len(){
+                    values.push(match row.get_ref(i).map_err(err)?{
+                        ValueRef::Null=>Cell::Null,
+                        ValueRef::Integer(n)=>Cell::Integer(n),
+                        ValueRef::Text(v)=>Cell::Text(std::str::from_utf8(v).map_err(err)?.to_owned()),
+                        _=>return Err(format!("Неизвестный тип данных в {name}.")),
+                    });
+                }
+                rows.push(values);
+            }
+            tables.push(Table{name,columns,rows});
+        }
+        Ok(Self{tables})
+    }
+    pub fn digest(&self)->R<String>{
+        let mut sum=Sha256::new();
+        sum.update(b"ProductionCycle.WholeDatabase.v1");
+        for t in &self.tables {
+            let header=serde_json::to_vec(&(t.name,&t.columns,t.rows.len())).map_err(err)?;
+            sum.update((header.len() as u64).to_be_bytes());sum.update(header);
+            for row in &t.rows{
+                let data=serde_json::to_vec(row).map_err(err)?;
+                sum.update((data.len() as u64).to_be_bytes());sum.update(data);
+            }
+        }
+        Ok(format!("{:x}",sum.finalize()))
+    }
+    fn table(&self,name:&str)->&Table {
+        self.tables.iter().find(|t|t.name==name).expect("all native tables are read together")
+    }
+    pub fn install(&self,c:&Connection)->R<()>{
+        let occupied:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM audit_user) OR EXISTS(SELECT 1 FROM production_cycle)",[],|r|r.get(0)).map_err(err)?;
+        if occupied{return Err("Полное восстановление возможно только в пустой базе.".into())}
+        c.execute_batch("PRAGMA defer_foreign_keys=ON").map_err(err)?;
+        for t in &self.tables{
+            // The project trigger, the store initializer and AUTOINCREMENT populate these on a new DB.
+            if matches!(t.name,"exchange_store"|"exchange_project"|"sqlite_sequence"){
+                c.execute(&format!("DELETE FROM {}",t.name),[]).map_err(err)?;
+            }
+            t.insert(c)?;
+        }
+        if c.prepare("PRAGMA foreign_key_check").map_err(err)?.exists([]).map_err(err)? {
+            return Err("При переносе нарушены связи между записями.".into());
+        }
+        Ok(())
+    }
+    pub fn write_new(&self,c:&mut Connection)->R<()>{
+        initialize_schema(c).map_err(err)?;
+        let tx=c.transaction().map_err(err)?;self.install(&tx)?;tx.commit().map_err(err)
+    }
+    pub fn admins(&self)->R<Vec<serde_json::Value>>{
+        let t=self.table("audit_user");
+        let (id,name,role,active,fp)=(t.col("id")?,t.col("display_name")?,t.col("role")?,t.col("active")?,t.col("key_fingerprint")?);
+        t.rows.iter().filter(|r|matches!(&r[role],Cell::Text(v) if v=="admin") && matches!(r[active],Cell::Integer(1)))
+            .map(|r|Ok(serde_json::json!({"id":r[id].number()?,"name":r[name].text()?,"fingerprint":r[fp].text()?}))).collect()
+    }
+    pub fn profile_count(&self)->usize{self.table("audit_user").rows.len()}
+    pub fn event_count(&self)->usize{self.table("audit_event").rows.len()+self.table("exchange_history").rows.len()}
+    pub fn project_count(&self)->usize{self.table("production_cycle").rows.len()}
+    pub fn add_missing_profiles(&self,c:&Connection)->R<Vec<String>>{
+        let t=self.table("audit_user");
+        let (id,key,name,role,active)=(t.col("id")?,t.col("public_key")?,t.col("display_name")?,t.col("role")?,t.col("active")?);
+        let mut report=Vec::new();
+        let cols:Vec<_>=t.columns.iter().enumerate().filter(|(i,_)|*i!=id).map(|(_,s)|s.clone()).collect();
+        if t.columns!=columns(c,"audit_user")?{return Err("Структура профилей несовместима.".into())}
+        let sql=format!("INSERT INTO audit_user ({}) VALUES ({})",names(&cols),vec!["?";cols.len()].join(","));
+        for r in &t.rows {
+            if r[active].number()?!=1{continue}
+            let pubkey=r[key].text()?;let title=r[name].text()?;
+            let exists:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM audit_user WHERE public_key=?)",[pubkey],|r|r.get(0)).map_err(err)?;
+            if exists{continue}
+            let counts:(i64,i64,bool)=c.query_row("SELECT count(*),count(*) FILTER(WHERE role='admin'),EXISTS(SELECT 1 FROM audit_user WHERE display_name=?) FROM audit_user WHERE active=1",[title],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+            let reason=if counts.2{Some("это имя принадлежит другому ключу")}else if counts.0>=audit::MAX_ACTIVE_USERS{Some("достигнут предел профилей")}else if r[role].text()?=="admin" && counts.1>=audit::MAX_ADMINISTRATORS{Some("уже назначены два администратора")}else{None};
+            if let Some(why)=reason {report.push(format!("{title} — пропущен: {why}"));continue}
+            c.execute(&sql,params_from_iter(r.iter().enumerate().filter(|(i,_)|*i!=id).map(|(_,v)|v))).map_err(err)?;
+            report.push(format!("{title} — добавлен"));
+        }
+        Ok(report)
+    }
+    pub fn project_proofs(&self)->R<HashMap<String,Vec<audit::transfer_history::Proof>>>{
+        use audit::transfer_history::Proof;
+        let projects=self.table("exchange_project");
+        let (id,guid)=(projects.col("project_id")?,projects.col("guid")?);
+        let by_id:HashMap<_,_>=projects.rows.iter().map(|r|Ok((r[id].number()?,r[guid].text()?))).collect::<R<_>>()?;
+        let mut result:HashMap<String,Vec<Proof>>=HashMap::new();
+        for (table,seq,payload) in [("audit_event","seq","payload_json"),("exchange_history","source_seq","payload")] {
+            let t=self.table(table);
+            let (pid,s,p,h,signature,key)=(t.col("project_id")?,t.col(seq)?,t.col(payload)?,t.col("event_hash")?,t.col("signature")?,t.col("public_key")?);
+            for r in &t.rows{
+                let guid=by_id.get(&r[pid].number()?).ok_or("В журнале неизвестный проект.")?;
+                result.entry((*guid).to_owned()).or_default().push(Proof{
+                    seq:r[s].number()?,payload:r[p].text()?.into(),hash:r[h].text()?.into(),
+                    signature:r[signature].text()?.into(),key:r[key].text()?.into()
+                });
+            }
+        }
+        Ok(result)
+    }
+    pub fn bind_workstation(c:&Connection,p:&Packet,shared:bool)->R<()>{
+        // A second PC has its own identity. Reusing the sender's store ID would confuse replies.
+        let (new_id,new_epoch)=(crate::exchange_core::uid(),crate::exchange_core::uid());
+        c.execute("UPDATE exchange_store SET uid=?,generation=? WHERE singleton=1",params![new_id,new_epoch]).map_err(err)?;
+        if !shared && p.kind=="receipt" {
+            for part in &p.parts {
+                c.execute("UPDATE exchange_project SET authority=?,generation=?,baseline=? WHERE guid=?",
+                    params![p.store,p.epoch,serde_json::to_string(&part.current).map_err(err)?,part.guid]).map_err(err)?;
+            }
+            // Already present on the parent. Only subsequent local edits need to travel upstream.
+            c.execute("DELETE FROM exchange_outbox",[]).map_err(err)?;
+        }else if shared{
+            c.execute("UPDATE exchange_project SET authority=NULL,generation=NULL,baseline=NULL",[]).map_err(err)?;
+        }
+        Ok(())
+    }
+}

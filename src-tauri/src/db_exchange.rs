@@ -34,7 +34,7 @@ fn loaded(c: &Connection, id: i64) -> R<ProductionSnapshot> {
 }
 fn make_packet(
     tx: &Transaction,
-    ids: &[i64],
+    selection: Option<&[i64]>,
     kind: &str,
     user: &audit::AuditUserSummary,
     pin: &str,
@@ -42,8 +42,17 @@ fn make_packet(
     active(tx, user)?;
     let key = audit::exchange_signer(tx, user.id, pin)?;
     let (origin, epoch) = store(tx)?;
-    if ids.is_empty() || ids.len() > 1000 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
-    {
+    let complete=selection.is_none();
+    let all_ids;
+    let ids=match selection {
+        Some(ids)=>ids,
+        None=>{
+            let mut q=tx.prepare("SELECT id FROM production_cycle WHERE deleted_at IS NULL ORDER BY id").map_err(err)?;
+            all_ids=q.query_map([],|r|r.get(0)).map_err(err)?.collect::<Result<Vec<i64>,_>>().map_err(err)?;
+            &all_ids
+        }
+    };
+    if !complete && (ids.is_empty() || ids.len()>1000 || ids.iter().collect::<BTreeSet<_>>().len()!=ids.len()){
         return Err("Выберите проекты для передачи.".into());
     }
     let mut parts = vec![];
@@ -101,14 +110,19 @@ fn make_packet(
                 .map_err(err)?;
         }
         let mut notes = vec![];
-        if kind != "changes" {
+        if kind != "changes" || complete {
             for item in rows(
                 tx,
                 "SELECT body FROM exchange_note WHERE project_id=? ORDER BY rowid",
                 id,
             )? {
-                notes.push(serde_json::from_str(&item).map_err(err)?);
+                let note:Signed=serde_json::from_str(&item).map_err(err)?;
+                notes.push(note);
             }
+        }
+        if kind=="changes" && complete {
+            let pending:BTreeSet<_>=ops.iter().map(|s:&Signed|s.change.id.as_str()).collect();
+            notes.retain(|s|!pending.contains(s.change.id.as_str()));
         }
         parts.push(Part {
             notes,
@@ -119,10 +133,14 @@ fn make_packet(
             current,
             ops,
             results,
+            history: vec![],
         });
     }
+    let image=if complete{Some(crate::exchange_database::Image::read(tx)?)}else{None};
+    let image_hash=image.as_ref().map(|i|i.digest()).transpose()?;
     let p = Packet {
-        format: "production-cycle-exchange-1".into(),
+        format: if complete{COMPLETE_FORMAT}else{"production-cycle-exchange-1"}.into(),
+        image, image_hash,
         id: uid(),
         kind: kind.into(),
         store: origin,
@@ -150,8 +168,6 @@ fn validate_route(shared: bool, kind: &str, sending: bool) -> R<()> {
 }
 #[tauri::command]
 pub fn exchange_export(
-    ids: Vec<i64>,
-    kind: String,
     pin: String,
     passphrase: String,
     db: State<ProductionDb>,
@@ -163,19 +179,16 @@ pub fn exchange_export(
     let user = session_guard
         .as_ref()
         .ok_or("Войдите под своим профилем.")?;
-    validate_route(network.enabled(), &kind, true)?;
-    if !["assignment", "changes", "receipt"].contains(&kind.as_str()) {
-        return Err("Неизвестный тип файла.".into());
-    }
+    let kind=if network.enabled(){"receipt"}else{"changes"};
     crate::vault::validate_phrase(&passphrase)?;
     let (p, sig) = network.with_write(&db, || {
         let mut c = db.conn.lock().map_err(err)?;
         let tx = c.transaction().map_err(err)?;
-        let result = make_packet(&tx, &ids, &kind, &user, &pin)?;
+        let result = make_packet(&tx, None, kind, user, &pin)?;
         tx.commit().map_err(err)?;
         Ok(result)
     })?;
-    let path = paths.exports.join(format!("PC-{}-{}.pcdb", kind, p.id));
+    let path = paths.exports.join(format!("ProductionCycle-{}.pcdb", p.id));
     std::fs::create_dir_all(&paths.exports).map_err(err)?;
     exchange_file::write(&path, &p, &sig, &passphrase)?;
     Ok(path.display().to_string())
@@ -253,7 +266,7 @@ fn discover(c: &Connection, p: &Packet) -> R<Value> {
         projects.push(json!({"removed":removed,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
     }
     Ok(
-        json!({"projects":projects,"kind":p.kind,"sender":p.exporter,"keys":keys(c,p)?,"legacy":p.kind=="legacy"}),
+        json!({"projects":projects,"complete":p.complete(),"profiles":p.image.as_ref().map(|i|i.profile_count()),"isAdmin":false,"kind":p.kind,"sender":p.exporter,"keys":keys(c,p)?,"legacy":p.kind=="legacy"}),
     )
 }
 fn existing(c: &Connection, id: &str) -> R<Option<(String, String, String)>> {
@@ -403,8 +416,7 @@ fn transfer(
             return Err("Подменён файл с прежним кодом.".into());
         }
     }
-    if choices.is_empty()
-        || choices.iter().all(|x| x.target < 0)
+    if (!p.complete() && (choices.is_empty() || choices.iter().all(|x| x.target < 0)))
         || choices
             .iter()
             .map(|v| &v.guid)
@@ -413,6 +425,16 @@ fn transfer(
             != choices.len()
     {
         return Err("Выберите хотя бы один проект и его назначение.".into());
+    }
+    if p.complete(){
+        if choices.len()!=p.parts.len(){return Err("Состав файла изменился. Повторите предпросмотр.".into())}
+        for part in &p.parts {
+            let matched=target(tx,p,part)?;
+            let expected=match matched {Some(id) if crate::production::project_is_deleted(tx,id).map_err(err)?=>-1,Some(id)=>id,None=>0};
+            if !choices.iter().any(|v|v.guid==part.guid && v.target==expected && v.stage_links.is_empty()){
+                return Err("Сопоставление проектов изменилось. Повторите предпросмотр.".into());
+            }
+        }
     }
     let mut touched = BTreeSet::new();
     let mut projects = vec![];
@@ -442,6 +464,7 @@ fn transfer(
         {
             let mut replay: Value = serde_json::from_str(&report).map_err(err)?;
             replay["changed"] = Value::Bool(false);
+            replay["historyAdded"]=json!(0);
             if let Some(rows) = replay["rows"].as_array_mut() {
                 for row in rows {
                     row["repeat"] = Value::Bool(true);
@@ -476,7 +499,7 @@ fn transfer(
         let mut report = vec![];
         let id = if is_new {
             // An assignment is an explicitly accepted, signed reference snapshot. Keep its original statuses.
-            if p.kind == "assignment" || p.kind == "receipt" {
+            if p.complete() || p.kind == "assignment" || p.kind == "receipt" {
                 snap = clean(part.current.clone());
             }
             let n = save_snapshot_tx(tx, &snap).map_err(err)?;
@@ -597,6 +620,13 @@ fn transfer(
                 proposals = initial;
             }
             for s in proposals {
+                if is_new && p.complete() && !s.key.is_empty() && s.change.field!="$note"{
+                    let reason="Перенесено в составе исходного состояния проекта.";
+                    tx.execute("INSERT INTO exchange_inbox(op,digest,project_id,body,state,reason) VALUES(?,?,?,?, 'already_accounted',?)",
+                        params![s.change.id,hash(&bytes(&s)?),id,serde_json::to_string(&s).map_err(err)?,reason]).map_err(err)?;
+                    report.push(json!({"id":s.change.id,"field":s.change.field,"stage":s.change.stage,"state":"already_accounted","reason":reason,"repeat":false}));
+                    continue
+                }
                 let uncertain = !is_new
                     && (!verified_base && (matched.is_none() || part.base.is_some())
                         || p.kind == "legacy");
@@ -609,14 +639,15 @@ fn transfer(
         )
         .map_err(err)?;
         for note in &part.notes {
-            if !is_reply || note.change.field != "$note" {
+            if (!is_reply && !p.complete()) || note.change.field != "$note" {
                 return Err("Некорректная коллекция примечаний.".into());
             }
             report.push(classify(tx, id, &mut snap, note, false, &mut blocked)?);
         }
         let changed = old.as_ref().map(|r| bytes(&clean(r.clone()))).transpose()?
             != Some(bytes(&clean(snap.clone()))?);
-        let fresh = is_new || report.iter().any(|x| x["repeat"] == false);
+        let received_events=audit::transfer_history::import(tx,id,&part.history)?;
+        let fresh = is_new || received_events>0 || report.iter().any(|x| x["repeat"] == false);
         if changed {
             check(&snap)?;
             save_snapshot_tx(tx, &snap).map_err(err)?;
@@ -635,7 +666,7 @@ fn transfer(
                 )?;
             }
         }
-        let result = json!({"stageLinks":selection.stage_links,"project":part.current.project.name,"target":id,"guid":part.guid,"priorRevision":old.as_ref().and_then(|s|s.base_revision.clone()),"changed":changed,"rows":report,"receipt":part.results});
+        let result = json!({"historyAdded":received_events,"stageLinks":selection.stage_links,"project":part.current.project.name,"target":id,"guid":part.guid,"priorRevision":old.as_ref().and_then(|s|s.base_revision.clone()),"changed":changed,"rows":report,"receipt":part.results});
         tx.execute(
             "INSERT INTO exchange_delivery VALUES(?,?,?,?)",
             params![
@@ -655,11 +686,20 @@ fn transfer(
     .map_err(err)?;
     Ok(json!({"projects":projects,"packet":p.id}))
 }
+fn profile_plan(c:&Connection,p:&Packet,u:&audit::AuditUserSummary,requested:bool)->R<Value>{
+    if !requested{return Ok(json!([]))}
+    let admin:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM audit_user WHERE id=? AND public_key!='' AND active=1 AND deleted_at IS NULL AND role='admin' AND key_fingerprint=?)",params![u.id,u.key_fingerprint],|r|r.get(0)).map_err(err)?;
+    if !admin{return Err("Добавлять профили при импорте может только вошедший администратор.".into())}
+    let image=p.image.as_ref().ok_or("В этом файле нет полных профилей.")?;
+    Ok(json!(image.add_missing_profiles(c)?))
+}
+
 #[tauri::command]
 pub fn exchange_preview(
     data: String,
     passphrase: String,
     choices: Option<Vec<Choice>>,
+    add_profiles: Option<bool>,
     db: State<ProductionDb>,
     session: State<LocalSession>,
     network: State<NetworkRuntime>,
@@ -669,14 +709,16 @@ pub fn exchange_preview(
         .as_ref()
         .ok_or("Войдите под своим профилем.")?;
     let p = parse(&data, &passphrase)?;
-    validate_route(network.enabled(), &p.kind, false)?;
+    if !p.complete(){validate_route(network.enabled(), &p.kind, false)?;}
     network.with_read(&db, || {
         let mut c = db.conn.lock().map_err(err)?;
         active(&c, &u)?;
         let mut v = discover(&c, &p)?;
+        v["isAdmin"]=json!(u.role=="admin");
         if let Some(choices) = choices {
             let tx = c.transaction().map_err(err)?;
-            let plan = transfer(&tx, &p, &choices, &u, None)?;
+            let mut plan = transfer(&tx, &p, &choices, &u, None)?;
+            plan["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false))?;
             let token = hash(&bytes(&json!([
                 &plan,
                 &choices,
@@ -695,6 +737,7 @@ pub fn exchange_commit(
     data: String,
     passphrase: String,
     choices: Vec<Choice>,
+    add_profiles: Option<bool>,
     token: String,
     trust: bool,
     pin: String,
@@ -708,7 +751,7 @@ pub fn exchange_commit(
         .as_ref()
         .ok_or("Войдите под своим профилем.")?;
     let p = parse(&data, &passphrase)?;
-    validate_route(network.enabled(), &p.kind, false)?;
+    if !p.complete(){validate_route(network.enabled(), &p.kind, false)?;}
     if comment.trim().is_empty() {
         return Err("Введите комментарий к подписанному приёму.".into());
     }
@@ -721,7 +764,8 @@ pub fn exchange_commit(
         if (!unknown.is_empty() || p.kind == "legacy") && !trust {
             return Err("Подтвердите сверку источника перед приёмом.".into());
         }
-        let result = transfer(&tx, &p, &choices, &u, Some((&pin, &comment)))?;
+        let mut result = transfer(&tx, &p, &choices, &u, Some((&pin, &comment)))?;
+        result["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false))?;
         if token
             != hash(&bytes(&json!([
                 &result,
@@ -746,6 +790,40 @@ pub fn exchange_commit(
             result["backupWarning"] = json!(e);
         }
         Ok(result)
+    })
+}
+fn empty_destination(c:&Connection)->R<()>{
+    let occupied:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM audit_user) OR EXISTS(SELECT 1 FROM production_cycle)",[],|r|r.get(0)).map_err(err)?;
+    if occupied {return Err("Здесь уже есть профили или проекты. Используйте обычный импорт базы.".into())}
+    Ok(())
+}
+#[tauri::command]
+pub fn exchange_bootstrap_preview(data:String,passphrase:String,session:State<LocalSession>,network:State<NetworkRuntime>,db:State<ProductionDb>)->R<Value>{
+    let identity=session.exchange_identity()?;
+    if identity.is_some() || !session.is_bootstrapping(){return Err("Перенос рабочего места доступен только при первом запуске.".into())}
+    network.with_read(&db,||{let c=db.conn.lock().map_err(err)?;empty_destination(&c)})?;
+    let p=parse(&data,&passphrase)?;
+    let image=p.image.as_ref().ok_or("Для первого запуска нужен файл, созданный кнопкой «Скачать базу».")?;
+    Ok(json!({"token":hash(&bytes(&p)?),"sender":p.exporter,"fingerprint":hash(&B64.decode(&p.key).map_err(err)?),"admins":image.admins()?,"profiles":image.profile_count(),"projects":image.project_count(),"events":image.event_count()}))
+}
+fn seed(tx:&Transaction,p:&Packet,shared:bool,admin_id:i64,pin:&str)->R<()>{
+    empty_destination(tx)?;
+    let image=p.image.as_ref().ok_or("В файле нет полной базы.")?;
+    image.install(tx)?;
+    audit::authenticate_admin(tx,admin_id,pin)?;
+    crate::exchange_database::Image::bind_workstation(tx,p,shared)
+}
+#[tauri::command]
+pub fn exchange_bootstrap_commit(data:String,passphrase:String,token:String,trust:bool,admin_id:i64,pin:String,db:State<ProductionDb>,network:State<NetworkRuntime>,session:State<LocalSession>)->R<()>{
+    let identity=session.exchange_identity()?;
+    if identity.is_some() || !session.is_bootstrapping(){return Err("Первичная настройка уже завершена.".into())}
+    let p=parse(&data,&passphrase)?;
+    if !trust || token!=hash(&bytes(&p)?){return Err("Проверьте источник выбранного файла повторно.".into())}
+    network.with_write(&db,||{
+        let mut c=db.conn.lock().map_err(err)?;
+        let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+        seed(&tx,&p,network.enabled(),admin_id,&pin)?;
+        tx.commit().map_err(err)
     })
 }
 fn add_note(
@@ -1007,7 +1085,7 @@ mod exchange_tests {
     ) -> (Packet, String) {
         let mut c = db.conn.lock().unwrap();
         let tx = c.transaction().unwrap();
-        let p = make_packet(&tx, &[id], kind, u, PIN).unwrap();
+        let p = make_packet(&tx, Some(&[id]), kind, u, PIN).unwrap();
         tx.commit().unwrap();
         p
     }
@@ -1023,6 +1101,76 @@ mod exchange_tests {
         tx.commit().unwrap();
         v
     }
+    #[test]
+    fn complete_file_restores_profiles_evidence_and_merges_without_duplicates() {
+        let source=ProductionDb::memory().unwrap();
+        let admin=operator(&source,"Администратор источника","admin",None);
+        let signer=operator(&source,"Подписант","project_manager",Some(admin.id));
+        let mut project=sample();
+        project.stages[0].status=crate::production::StageStatus::Done;
+        let evidence=serde_json::from_value(json!({"documentType":"Акт приёмки","documentReference":"№ 707","comment":"Акт принят","stageUids":["S1"]})).unwrap();
+        let saved=source.save_signed_snapshot(&project,signer.id,PIN,"Завершение",Some(evidence)).unwrap();
+        let extra=source.save_signed_snapshot(&sample(),admin.id,PIN,"Другой проект с тем же заказом",None).unwrap();
+        let removed=source.save_signed_snapshot(&sample(),admin.id,PIN,"Архив",None).unwrap();
+        source.delete_project_signed(removed.project_id,&removed.base_revision,admin.id,PIN).unwrap();
+        let (p,sig)={
+            let mut c=source.conn.lock().unwrap();let tx=c.transaction().unwrap();
+            let value=make_packet(&tx,None,"receipt",&signer,PIN).unwrap();tx.commit().unwrap();value
+        };
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("full.pcdb");
+        let pass="complete-test-file-phrase";
+        exchange_file::write(&path,&p,&sig,pass).unwrap();
+        let raw=std::fs::read(&path).unwrap();
+        assert!(exchange_file::read(&raw,"wrong-test-file-phrase").is_err());
+        let file=exchange_file::read(&raw,pass).unwrap();
+        assert_eq!(file.parts.len(),2);
+        let fresh=ProductionDb::memory().unwrap();
+        {
+            let mut c=fresh.conn.lock().unwrap();
+            let tx=c.transaction().unwrap();
+            assert!(seed(&tx,&file,false,admin.id,"000000").is_err());
+            tx.rollback().unwrap();
+            empty_destination(&c).unwrap();
+            let tx=c.transaction().unwrap();seed(&tx,&file,false,admin.id,PIN).unwrap();tx.commit().unwrap();
+            assert_ne!(store(&c).unwrap().0,file.store);
+            assert!(crate::production::project_is_deleted(&c,removed.project_id).unwrap());
+        }
+        assert_eq!(fresh.authorize_user(signer.id,PIN).unwrap().key_fingerprint,signer.key_fingerprint);
+        assert!(fresh.load_snapshot_by_id(extra.project_id).unwrap().is_some());
+        assert_eq!(fresh.verify_audit_log(admin.id,PIN,None).unwrap().invalid_events,0);
+        assert!(fresh.list_audit_events(Some(saved.project_id)).unwrap().iter().any(|e|e.evidence_reference.as_deref()==Some("№ 707")));
+        let receiver=ProductionDb::memory().unwrap();
+        let owner=operator(&receiver,"Другой администратор","admin",None);
+        let worker=operator(&receiver,"Местный проверяющий","reviewer",Some(owner.id));
+        let (local_id,choices)={
+            let mut c=receiver.conn.lock().unwrap();let tx=c.transaction().unwrap();
+            assert!(profile_plan(&tx,&file,&worker,true).is_err());
+            let choices:Vec<_>=file.parts.iter().map(|part|Choice{guid:part.guid.clone(),target:0,stage_links:BTreeMap::new()}).collect();
+            let plan=transfer(&tx,&file,&choices,&worker,Some((PIN,"Принято"))).unwrap();
+            let local_id=plan["projects"][0]["target"].as_i64().unwrap();
+            let keys=profile_plan(&tx,&file,&owner,true).unwrap();
+            assert!(keys.as_array().unwrap().iter().any(|row|row.as_str().unwrap().contains("Подписант")));
+            let choices=file.parts.iter().map(|part|Choice{guid:part.guid.clone(),target:target(&tx,&file,part).unwrap().unwrap(),stage_links:BTreeMap::new()}).collect::<Vec<_>>();
+            tx.commit().unwrap();(local_id,choices)
+        };
+        let events=receiver.list_audit_events(Some(local_id)).unwrap();
+        assert!(events.iter().any(|e|e.evidence_reference.as_deref()==Some("№ 707")));
+        let user=receiver.list_audit_users().unwrap().into_iter().find(|u|u.display_name=="Подписант").unwrap();
+        assert_eq!(receiver.authorize_user(user.id,PIN).unwrap().key_fingerprint,signer.key_fingerprint);
+        {
+            let mut c=receiver.conn.lock().unwrap();let tx=c.transaction().unwrap();
+            let replay=transfer(&tx,&file,&choices,&worker,Some((PIN,"Повтор"))).unwrap();
+            assert!(replay["projects"].as_array().unwrap().iter().all(|p|p["historyAdded"]==0));
+            tx.commit().unwrap();
+        }
+        assert_eq!(receiver.list_audit_events(Some(local_id)).unwrap().len(),events.len());
+        assert_eq!(receiver.verify_audit_log(owner.id,PIN,None).unwrap().invalid_events,0);
+        let c=crate::vault::keyed(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,Some(pass)).unwrap();
+        c.execute("UPDATE audit_user SET display_name='Изменённое имя' WHERE id=?",[signer.id]).unwrap();
+        drop(c);
+        assert!(exchange_file::read(&std::fs::read(&path).unwrap(),pass).is_err());
+    }
+
     #[test]
     fn unsigned_database_explicitly_maps_stages_and_preserves_unrelated_data() {
         let central = ProductionDb::memory().unwrap();

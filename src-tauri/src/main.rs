@@ -8,6 +8,7 @@ mod key_dialog;
 mod db_exchange;
 mod exchange_core;
 mod exchange_file;
+mod exchange_database;
 mod smoke;
 mod infrastructure;
 mod production;
@@ -100,7 +101,7 @@ fn main(){
             infrastructure::network::network_status,infrastructure::network::network_login,infrastructure::network::network_logout,
             infrastructure::network::network_save_draft,infrastructure::network::network_finish_eviction,
             local_desktop::local_status,local_desktop::local_change_personal_pin,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
-            db_exchange::exchange_export,db_exchange::exchange_preview,db_exchange::exchange_commit,db_exchange::exchange_notes,db_exchange::exchange_add_note,db_exchange::exchange_reviews,db_exchange::exchange_resolve,local_desktop::ui_claim_onboarding,local_desktop::save_excel_template,
+            db_exchange::exchange_bootstrap_preview,db_exchange::exchange_bootstrap_commit,db_exchange::exchange_export,db_exchange::exchange_preview,db_exchange::exchange_commit,db_exchange::exchange_notes,db_exchange::exchange_add_note,db_exchange::exchange_reviews,db_exchange::exchange_resolve,local_desktop::ui_claim_onboarding,local_desktop::save_excel_template,
             local_desktop::statistics_preferences_load,local_desktop::statistics_preferences_save,
             local_desktop::statistics_preferences_save_draft,local_desktop::statistics_preferences_clear_draft
         ])

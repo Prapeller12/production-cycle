@@ -14,6 +14,9 @@ if(!$sourceBackup){throw 'Signed save did not produce an encrypted backup'}
 $written=Get-ChildItem -LiteralPath $qa -Directory -Filter 'ProductionCycle_*' | Select-Object -First 1
 if(!$written -or (Get-FileHash -LiteralPath (Join-Path $written.FullName $sourceBackup.Name)).Hash -ne (Get-FileHash -LiteralPath $sourceBackup.FullName).Hash){throw 'Offline backup verification failed'}
 Move-Item "$root/data" "$qa/offline-data"
+node tests/db-exchange-window.cjs $root seed $qa
+if ($LASTEXITCODE) {throw 'First-run import of a complete database failed'}
+Move-Item "$root/data" "$qa/seed-data"
 $shareName='PCExchange'+$env:GITHUB_RUN_ID
 $account=[Security.Principal.WindowsIdentity]::GetCurrent().Name
 try {

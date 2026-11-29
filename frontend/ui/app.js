@@ -209,6 +209,7 @@ function userOptions(users,roles=null){const values=users.filter(user=>user.acti
 const USER_LIMIT=15,ADMIN_LIMIT=2;
 function updateAuditProfileMode(){
  const bootstrap=auditUsers.length===0,active=auditUsers.filter(user=>user.active),admins=active.filter(user=>user.role==='admin'),ownAdmin=adminSession&&admins.some(user=>user.id===adminSession.id);
+ $('xdbFirstImport').hidden=!bootstrap||!window.ProductionDesktop;
  $('adminSetupIntro').classList.toggle('hidden-pane',!bootstrap);$('existingUsersSection').classList.toggle('hidden-pane',bootstrap);
  const details=$('createUserDetails'),allowed=bootstrap||Boolean(ownAdmin&&active.length<USER_LIMIT);
  details.classList.toggle('bootstrap-mode',bootstrap);details.classList.toggle('hidden-pane',!allowed);details.open=allowed&&(bootstrap||details.open);
@@ -577,6 +578,7 @@ function previousOnboarding(){if(onboardingStep>0){onboardingStep--;renderOnboar
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>closeModal(b.dataset.close));document.querySelectorAll('.modal-backdrop').forEach(m=>m.addEventListener('mousedown',e=>{if(e.target===m&&m.id!=='networkLoginModal')closeModal(m.id)}));
 $('statisticsBackBtn').onclick=()=>void requestWorkspace('registry',true);
 $('createChildStageBtn').onclick=createChildFromOpenStage;
+$('xdbFirstImport').onclick=()=>{openModal('exchangeDbModal');window.ProductionDbExchange.open(true)};
 $('saveStageBtn').onclick=saveStage;$('deleteStageBtn').onclick=()=>editStageUid&&deleteStage(editStageUid);$('pdfReportBtn').onclick=printPdfReport;$('validateBtn').onclick=showValidation;$('exportBtn').onclick=openExport;$('saveJsonBtn').onclick=saveProject;$('loadJsonBtn').onclick=showProjects;$('profilesBtn').onclick=openProfiles;$('auditBtn').onclick=openAudit;$('confirmAdminLoginBtn').onclick=confirmAdminLogin;$('closeAdminBtn').onclick=closeAdminWorkspace;$('confirmSignedSaveBtn').onclick=confirmSignedAction;$('createAuditUserBtn').onclick=createAuditUser;$('refreshAuditBtn').onclick=loadAuditEvents;$('verifyAuditBtn').onclick=verifyAudit;$('importBtn').onclick=openImport;$('jsonFile').onchange=e=>{if(e.target.files[0])loadJsonFile(e.target.files[0]);e.target.value=''};$('newBtn').onclick=newProject;$('demoBtn').onclick=loadDemo;$('completeProjectBtn').onclick=completeRootProject;$('onboardingBackBtn').onclick=previousOnboarding;$('onboardingNextBtn').onclick=nextOnboarding;
 $('personalPinBtn').onclick=openPersonalPin;$('personalPinForm').onsubmit=submitPersonalPin;
 for(const id of ['hideDependentStages','ganttHideDependentStages'])$(id).onchange=event=>{setDependentStageVisibility(event.target.checked);render()};

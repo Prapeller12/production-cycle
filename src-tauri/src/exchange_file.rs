@@ -5,7 +5,8 @@ use crate::{
 };
 use rusqlite::{params, Connection, OpenFlags};
 use std::{io::Write, path::Path};
-pub const MAX: usize = 48 * 1024 * 1024;
+pub const MAX: usize = 256 * 1024 * 1024;
+const LEGACY_LIMIT: usize = 48 * 1024 * 1024;
 fn ordinary(c: &Connection, name: &str) -> R<bool> {
     c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1)",[name],|r|r.get(0)).map_err(err)
 }
@@ -14,10 +15,10 @@ pub fn write(path: &Path, p: &Packet, signature: &str, pass: &str) -> R<()> {
     let tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Нет папки назначения.")?)
         .map_err(err)?;
     let mut c = vault::keyed(tmp.path(), OpenFlags::SQLITE_OPEN_READ_WRITE, Some(pass))?;
+    if let Some(image)=&p.image {image.write_new(&mut c)?;}
     c.execute_batch("PRAGMA journal_mode=DELETE; CREATE TABLE exchange_header(header TEXT NOT NULL,signature TEXT NOT NULL); CREATE TABLE projects(position INTEGER PRIMARY KEY,body TEXT NOT NULL);").map_err(err)?;
     let tx = c.transaction().map_err(err)?;
-    let mut header = p.clone();
-    header.parts.clear();
+    let header = Packet {format:p.format.clone(),id:p.id.clone(),kind:p.kind.clone(),store:p.store.clone(),epoch:p.epoch.clone(),exporter:p.exporter.clone(),key:p.key.clone(),parts:vec![],image:None,image_hash:p.image_hash.clone()};
     tx.execute(
         "INSERT INTO exchange_header VALUES(?,?)",
         params![serde_json::to_string(&header).map_err(err)?, signature],
@@ -34,7 +35,7 @@ pub fn write(path: &Path, p: &Packet, signature: &str, pass: &str) -> R<()> {
     drop(c);
     tmp.as_file().sync_all().map_err(err)?;
     if tmp.as_file().metadata().map_err(err)?.len() > MAX as u64 {
-        return Err("Файл слишком велик. Выберите меньше проектов.".into());
+        return Err("Размер полной базы превышает поддерживаемые 256 МиБ. Файл не записан.".into());
     }
     tmp.persist_noclobber(path).map_err(err)?;
     Ok(())
@@ -76,6 +77,7 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
             ops: vec![],
             notes: vec![],
             results: vec![],
+            history: vec![],
         })
     }
     Ok(Packet {
@@ -87,11 +89,13 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
         exporter: "Старая база, автор не подтверждён".into(),
         key: String::new(),
         parts,
+        image_hash: None,
+        image: None,
     })
 }
 pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
     if raw.is_empty() || raw.len() > MAX {
-        return Err("Размер файла должен быть от 1 байта до 48 МиБ.".into());
+        return Err("Размер файла должен быть от 1 байта до 256 МиБ.".into());
     }
     let plain = raw.starts_with(b"SQLite format 3\0");
     let tmp;
@@ -146,21 +150,21 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         })
         .map_err(err)?;
     let mut p: Packet = serde_json::from_str(&header).map_err(err)?;
-    if p.format != "production-cycle-exchange-1"
-        || !["assignment", "changes", "receipt"].contains(&p.kind.as_str())
-        || !p.parts.is_empty()
-    {
+    let complete=p.complete();
+    if (!complete && p.format!="production-cycle-exchange-1")
+        || !["assignment","changes","receipt"].contains(&p.kind.as_str())
+        || complete!=p.image_hash.is_some() || !p.parts.is_empty(){
         return Err("Версия файла обмена не поддерживается.".into());
     }
-    let mut stmt = c
-        .prepare("SELECT body FROM projects ORDER BY position LIMIT 1001")
-        .map_err(err)?;
+    if !complete && raw.len()>LEGACY_LIMIT{return Err("Файл прежнего формата превышает 48 МиБ.".into())}
+    let sql=if complete{"SELECT body FROM projects ORDER BY position"}else{"SELECT body FROM projects ORDER BY position LIMIT 1001"};
+    let mut stmt=c.prepare(sql).map_err(err)?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
     let mut projects = std::collections::HashSet::new();
     let mut seen = std::collections::HashSet::new();
     for row in rows {
         let part: Part = serde_json::from_str(&row.map_err(err)?).map_err(err)?;
-        if !projects.insert(part.guid.clone()) || p.parts.len() >= 1000 {
+        if !projects.insert(part.guid.clone()) || (!complete && p.parts.len() >= 1000) {
             return Err("Повтор проекта или превышен лимит пакета.".into());
         }
         check(&part.current)?;
@@ -176,7 +180,17 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         p.parts.push(part)
     }
     verify(&p.key, &sig, &p)?;
-    if p.parts.is_empty() {
+    if complete {
+        let image=crate::exchange_database::Image::read(&c)?;
+        if p.image_hash.as_deref()!=Some(image.digest()?.as_str()){
+            return Err("Подпись не соответствует содержимому полной базы.".into());
+        }
+        let mut history=image.project_proofs()?;
+        for proofs in history.values(){crate::audit::transfer_history::verify_chain(proofs)?;}
+        for part in &mut p.parts {part.history=history.remove(&part.guid).unwrap_or_default();}
+        p.image=Some(image);
+    }
+    if !complete && p.parts.is_empty() {
         return Err("Нет проектов для обмена.".into());
     }
     Ok(p)

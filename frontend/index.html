@@ -119,6 +119,7 @@
         <div id="adminSetupIntro" class="admin-setup-intro hidden-pane">
           <span>Первичная настройка</span>
           <h3>Создайте профиль администратора</h3>
+          <button type="button" class="btn" id="xdbFirstImport" hidden>Перенести базу с другого ПК</button>
           <p>Укажите ФИО и придумайте PIN. Этот профиль станет первым администратором. Он сможет добавить второго администратора.</p>
         </div>
         <div id="existingUsersSection" class="existing-users"><h3>Созданные профили</h3><p id="userCapacity" class="user-admin-note"></p><div id="auditUsers"></div><div id="adminUserManagement" hidden></div></div>
@@ -200,17 +201,16 @@
     <div class="modal-body db-exchange">
       <div class="preview-tabs"><button type="button" class="preview-tab" id="xdbExportTab">Экспортировать базу</button><button type="button" class="preview-tab" id="xdbImportTab">Импортировать базу</button></div>
       <div id="xdbExportPane">
-        <label>Что передать<select id="xdbKind"><option value="changes">Изменения автономного компьютера</option><option value="assignment">Проекты для работы без связи</option><option value="receipt">Квитанция и актуальные проекты</option></select></label>
-        <fieldset><legend>Проекты для передачи</legend><div id="xdbProjects"></div></fieldset>
+        <p>В один зашифрованный файл войдут все сохранённые проекты, история изменений, подписанные реквизиты актов и профили сотрудников. Закрытые ключи останутся защищены личными ПИН.</p>
       </div>
       <div id="xdbImportPane" hidden>
         <label>Файл обмена или прежняя база<input type="file" id="xdbFile" accept=".pcdb,.db,.sqlite,.sqlite3"></label>
       </div>
       <label>Парольная фраза файла обмена<input id="xdbPass" type="password" autocomplete="off" maxlength="1024"><small id="xdbPassHint">Укажите отдельную фразу от 12 символов. Передайте её получателю другим способом.</small></label>
       <div id="xdbImportActions" hidden><button type="button" class="btn" id="xdbInspect">Распознать файл</button><div id="xdbMapping"></div><button type="button" class="btn" id="xdbPlan" hidden>Проверить изменения</button><div id="xdbPlanRows"></div></div>
-      <label>Ваш персональный ПИН<input id="xdbPin" type="password" inputmode="numeric" autocomplete="off"></label>
+      <label><span id="xdbPinLabel">Ваш персональный ПИН</span><input id="xdbPin" type="password" inputmode="numeric" autocomplete="off"></label>
       <label id="xdbCommentLabel" hidden>Комментарий к приёму или решению<input id="xdbComment" type="text" maxlength="1000"></label>
-      <div><button type="button" class="btn primary" id="xdbGo">Сохранить файл базы</button></div>
+      <div><button type="button" class="btn primary" id="xdbGo">Скачать базу</button></div>
       <output id="xdbStatus" role="status" aria-live="polite"></output>
       <details id="xdbReviewPane"><summary>Изменения на согласовании</summary><button type="button" class="btn" id="xdbRefresh">Показать список</button><div id="xdbReviews"></div></details>
     </div>
