@@ -41,7 +41,7 @@
   <symbol id="ui-icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="ui-icon-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 </svg>
-<header class="appbar"><strong>Производственный цикл</strong><span class="project-context" id="projectContext">Новый проект</span><span class="spacer"></span><span class="network-state" id="networkState" hidden></span><button class="top-action" id="networkLogoutBtn" hidden><span class="ui-icon ui-icon-login" aria-hidden="true"></span>Выйти из сеанса</button><button class="top-action" id="profilesBtn"><span class="ui-icon ui-icon-users" aria-hidden="true"></span>Пользователи</button><button class="top-action" id="auditBtn"><span class="ui-icon ui-icon-shield" aria-hidden="true"></span>Администратор</button><span class="save-state" id="saveState">Новый проект</span><span id="taskCounter">Этапов: 0</span></header>
+<header class="appbar"><strong>Производственный цикл</strong><span class="project-context" id="projectContext">Новый проект</span><span class="spacer"></span><span class="network-state" id="networkState" hidden></span><button class="top-action" id="networkLogoutBtn" hidden><span class="ui-icon ui-icon-login" aria-hidden="true"></span>Выйти из сеанса</button><button class="top-action" id="personalPinBtn" hidden><span class="ui-icon ui-icon-key" aria-hidden="true"></span>Сменить PIN</button><button class="top-action" id="profilesBtn"><span class="ui-icon ui-icon-users" aria-hidden="true"></span>Пользователи</button><button class="top-action" id="auditBtn"><span class="ui-icon ui-icon-shield" aria-hidden="true"></span>Администратор</button><span class="save-state" id="saveState">Новый проект</span><span id="taskCounter">Этапов: 0</span></header>
 <nav class="tabs" aria-label="Разделы программы" role="tablist"><button class="tab active" id="registryTab" role="tab" aria-selected="true" aria-controls="registryView" data-view="registry">Реестр цикла</button><button class="tab" id="deadlinesTab" role="tab" aria-selected="false" aria-controls="deadlinesView" data-view="deadlines">Контроль сроков <span id="deadlineRiskCount"></span></button><button class="tab" id="ganttTab" role="tab" aria-selected="false" aria-controls="ganttView" data-view="gantt">Диаграмма Ганта</button><button class="tab" id="statisticsTab" role="tab" aria-selected="false" aria-controls="statisticsView" data-view="statistics">Статистика</button></nav>
 <div id="messageArea" class="message-area" role="status" aria-live="polite" aria-atomic="true"></div>
 <main class="shell">
@@ -50,7 +50,7 @@
     <h1 id="workspaceTitle">Новый проект</h1>
     <div class="toolbar-group" aria-label="Основные действия"><button class="btn" id="newBtn"><span class="ui-icon ui-icon-plus" aria-hidden="true"></span>Новый проект</button><button class="btn" id="loadJsonBtn"><span class="ui-icon ui-icon-folder" aria-hidden="true"></span>Сохранённые проекты</button><button class="btn primary" id="saveJsonBtn"><span class="ui-icon ui-icon-save" aria-hidden="true"></span>Подписать и сохранить</button></div>
     <input type="file" id="jsonFile" class="hidden-file" accept="application/json,.json" />
-    <details class="more-actions"><summary class="btn"><span class="ui-icon ui-icon-settings" aria-hidden="true"></span>Ещё<span class="ui-icon ui-icon-chevron-down more-chevron" aria-hidden="true"></span></summary><div class="more-actions-menu"><button class="btn" id="importBtn"><span class="ui-icon ui-icon-upload" aria-hidden="true"></span>Импорт проекта</button><button class="btn" id="downloadImportTemplateBtn"><span class="ui-icon ui-icon-download" aria-hidden="true"></span>Скачать образец отчёта</button><button class="btn" id="hintsBtn"><span class="ui-icon ui-icon-document" aria-hidden="true"></span>Подсказки</button><button class="btn" id="exportBtn" hidden><span class="ui-icon ui-icon-download" aria-hidden="true"></span>Экспорт для Реестра</button><button class="btn" id="pdfReportBtn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать отчёта / PDF</button><button class="btn" id="validateBtn"><span class="ui-icon ui-icon-check" aria-hidden="true"></span>Проверить заполнение</button><button class="btn secondary" id="demoBtn"><span class="ui-icon ui-icon-document" aria-hidden="true"></span>Учебный пример</button><button class="btn danger-outline" id="completeProjectBtn"><span class="ui-icon ui-icon-check" aria-hidden="true"></span>Завершить весь проект…</button></div></details>
+    <details class="more-actions"><summary class="btn"><span class="ui-icon ui-icon-settings" aria-hidden="true"></span>Ещё<span class="ui-icon ui-icon-chevron-down more-chevron" aria-hidden="true"></span></summary><div class="more-actions-menu"><button class="btn" id="importBtn"><span class="ui-icon ui-icon-upload" aria-hidden="true"></span>Экспорт/импорт</button><button class="btn" id="downloadImportTemplateBtn" hidden><span class="ui-icon ui-icon-download" aria-hidden="true"></span>Скачать образец отчёта</button><button class="btn" id="hintsBtn"><span class="ui-icon ui-icon-document" aria-hidden="true"></span>Подсказки</button><button class="btn" id="exportBtn" hidden><span class="ui-icon ui-icon-download" aria-hidden="true"></span>Экспорт для Реестра</button><button class="btn" id="pdfReportBtn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать отчёта / PDF</button><button class="btn" id="validateBtn"><span class="ui-icon ui-icon-check" aria-hidden="true"></span>Проверить заполнение</button><button class="btn secondary" id="demoBtn"><span class="ui-icon ui-icon-document" aria-hidden="true"></span>Учебный пример</button><button class="btn danger-outline" id="completeProjectBtn"><span class="ui-icon ui-icon-check" aria-hidden="true"></span>Завершить весь проект…</button></div></details>
   </div>
 
   <form id="projectSearchForm" class="project-search-main" role="search"><label for="projectsSearch">поиск проектов</label><input id="projectsSearch" placeholder="Номер заказа, название или предприятие" autocomplete="off" /><button class="btn" id="searchProjectsBtn" type="submit"><span class="ui-icon ui-icon-folder" aria-hidden="true"></span>Найти</button></form>
@@ -80,6 +80,7 @@
       <span class="summary-chip"><span class="status-dot new"></span>Не начато <b id="sumNew">0</b></span>
       <span class="summary-chip"><span class="status-dot hold"></span>Приостановлено <b id="sumHold">0</b></span>
       <span class="spacer"></span>
+      <label class="hierarchy-switch"><input type="checkbox" id="hideDependentStages"> Скрыть зависимые</label>
       <label class="filter-control" for="completionFilter">Показать <select id="completionFilter"><option value="active">Только невыполненные</option><option value="all">Все этапы</option><option value="done">Только выполненные</option></select></label>
     </div>
     <div class="table-wrap">
@@ -100,7 +101,7 @@
    <section class="panel deadlines-panel"><div class="panel-head"><span class="title">Общий контроль сроков</span><span class="muted-text">Невыполненные этапы с контролируемым сроком</span><span class="spacer"></span><label class="filter-control" for="deadlineSearch">Поиск <input id="deadlineSearch" placeholder="Заказ, проект, этап или исполнитель" /></label><button class="btn small" id="refreshDeadlinesBtn"><span class="ui-icon ui-icon-refresh" aria-hidden="true"></span>Обновить</button></div><div id="deadlineControlList" class="deadline-control-list deadline-workspace"><div class="projects-empty">Откройте раздел для загрузки сроков.</div></div></section>
  </div>
  <div id="ganttView" class="workspace-view" role="tabpanel" aria-labelledby="ganttTab">
-   <section class="panel gantt-panel"><div class="panel-head"><span class="title">Диаграмма Ганта</span><span class="muted-text" id="ganttPeriod"></span><span class="spacer"></span><label class="filter-control" for="ganttCompletionFilter">Показать <select id="ganttCompletionFilter"><option value="active">Только невыполненные</option><option value="all">Все этапы</option><option value="done">Только выполненные</option></select></label><label class="filter-control" for="ganttScale">Масштаб <select id="ganttScale"><option value="day">По дням</option><option value="week">По неделям</option><option value="month">По месяцам</option><option value="quarter" selected>По кварталам</option></select></label><button class="btn small" id="printGanttA4Btn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать А4</button><button class="btn small" id="printGanttA3Btn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать А3</button></div><div class="gantt-context"><span id="ganttFilterSummary"></span><span class="gantt-legend"><i class="work"></i>В работе <i class="done"></i>Выполнено <i class="overdue"></i>Просрочено <i class="new"></i>Не начато <i class="hold"></i>Приостановлено</span></div><div id="ganttChart" class="gantt-chart"></div></section>
+   <section class="panel gantt-panel"><div class="panel-head"><span class="title">Диаграмма Ганта</span><span class="muted-text" id="ganttPeriod"></span><span class="spacer"></span><label class="hierarchy-switch"><input type="checkbox" id="ganttHideDependentStages"> Скрыть зависимые</label><label class="filter-control" for="ganttCompletionFilter">Показать <select id="ganttCompletionFilter"><option value="active">Только невыполненные</option><option value="all">Все этапы</option><option value="done">Только выполненные</option></select></label><label class="filter-control" for="ganttScale">Масштаб <select id="ganttScale"><option value="day">По дням</option><option value="week">По неделям</option><option value="month">По месяцам</option><option value="quarter" selected>По кварталам</option></select></label><button class="btn small" id="printGanttA4Btn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать А4</button><button class="btn small" id="printGanttA3Btn"><span class="ui-icon ui-icon-print" aria-hidden="true"></span>Печать А3</button></div><div class="gantt-context"><span id="ganttFilterSummary"></span><span class="gantt-legend"><i class="work"></i>В работе <i class="done"></i>Выполнено <i class="overdue"></i>Просрочено <i class="new"></i>Не начато <i class="hold"></i>Приостановлено</span></div><div id="ganttChart" class="gantt-chart"></div></section>
  </div>
  <section id="statisticsView" class="workspace-view" role="tabpanel" aria-labelledby="statisticsTab" aria-hidden="true"><div class="statistics-context"><span>Статистика учитывает сохранённые проекты. Несохранённые изменения остаются в реестре.</span><button class="btn small" id="statisticsBackBtn"><span class="ui-icon ui-icon-back" aria-hidden="true"></span>Вернуться к проекту</button></div><div id="statisticsMount"></div></section>
  <div id="adminView" class="workspace-view" aria-hidden="true">
@@ -113,25 +114,26 @@
         <div class="role-cards" aria-label="Права ролей">
           <article><span class="role-number">1</span><div><b>Руководитель проекта</b><p>Заполняет проект и подтверждает выполнение этапов.</p></div></article>
           <article><span class="role-number">2</span><div><b>Проверяющий</b><p>Контролирует этапы и изменяет общие справочники.</p></div></article>
-          <article><span class="role-number">3</span><div><b>Администратор</b><p>Проводит итоговую проверку и возвращает выполненные этапы в работу.</p></div></article>
+          <article><span class="role-number">3</span><div><b>Администратор</b><p>Добавляет и удаляет профили, проводит итоговую проверку и возвращает выполненные этапы в работу.</p></div></article>
         </div>
         <div id="adminSetupIntro" class="admin-setup-intro hidden-pane">
           <span>Первичная настройка</span>
           <h3>Создайте профиль администратора</h3>
-          <p>Укажите ФИО и придумайте PIN. Этот профиль станет единственным администратором программы. Позже администратора добавить нельзя.</p>
+          <button type="button" class="btn" id="xdbFirstImport" hidden>Перенести базу с другого ПК</button>
+          <p>Укажите ФИО и придумайте PIN. Этот профиль станет первым администратором. Он сможет добавить второго администратора.</p>
         </div>
-        <div id="existingUsersSection" class="existing-users"><h3>Созданные профили</h3><div id="auditUsers"></div><div id="adminUserManagement" hidden></div></div>
+        <div id="existingUsersSection" class="existing-users"><h3>Созданные профили</h3><p id="userCapacity" class="user-admin-note"></p><div id="auditUsers"></div><div id="adminUserManagement" hidden></div></div>
         <details id="createUserDetails" class="profile-create">
           <summary><span class="ui-icon ui-icon-chevron-right profile-chevron" aria-hidden="true"></span><span id="createUserSummary">Добавить пользователя</span><small>ФИО, роль и персональный PIN</small></summary>
           <div class="profile-form-card">
             <div class="profile-form-heading"><h3 id="createUserTitle">Новый пользователь</h3><p id="createUserHint">Создайте персональный профиль и передайте PIN только его владельцу.</p></div>
             <div class="audit-user-form">
               <label class="audit-field profile-name"><span>ФИО *</span><input id="newAuditUserName" autocomplete="name" placeholder="Например: Иванов Иван Иванович" /></label>
-              <label class="audit-field role-field"><span>Роль *</span><select id="newAuditUserRole"><option value="project_manager">Руководитель проекта</option><option value="reviewer">Проверяющий</option></select></label>
+              <label class="audit-field role-field"><span>Роль *</span><select id="newAuditUserRole"><option value="project_manager">Руководитель проекта</option><option value="reviewer">Проверяющий</option><option value="admin">Администратор</option></select></label>
               <label class="audit-field"><span>Новый PIN *</span><input id="newAuditUserPin" type="password" minlength="6" autocomplete="new-password" placeholder="Не менее 6 символов" /></label>
               <label class="audit-field"><span>Повторите новый PIN *</span><input id="newAuditUserPinConfirm" type="password" minlength="6" autocomplete="new-password" placeholder="Введите PIN ещё раз" /></label>
-              <label class="audit-field requires-existing-user" id="authorizingUserField"><span>Кто создаёт профиль *</span><select id="authorizingUser"></select></label>
-              <label class="audit-field requires-existing-user" id="authorizingUserPinField"><span>PIN подтверждающего *</span><input id="authorizingUserPin" type="password" autocomplete="off" placeholder="Введите собственный PIN" /></label>
+              <label class="audit-field requires-existing-user" id="authorizingUserField"><span>Администратор *</span><select id="authorizingUser"></select></label>
+              <label class="audit-field requires-existing-user" id="authorizingUserPinField"><span>PIN администратора *</span><input id="authorizingUserPin" type="password" autocomplete="off" placeholder="Введите собственный PIN" /></label>
               <div class="audit-create-action"><button class="btn primary" id="createAuditUserBtn"><span class="ui-icon ui-icon-key" aria-hidden="true"></span>Создать профиль и ключ</button><span id="createUserActionHint">Действие будет записано в систему.</span></div>
             </div>
           </div>
@@ -170,6 +172,7 @@
           <div id="completionScopeHelp" class="help"></div>
         </div>
         <div class="wide"><label for="stageComment">Комментарий</label><textarea id="stageComment" rows="3" placeholder="Дополнительные сведения по этапу"></textarea></div>
+        <details class="wide" id="xdbStageNotes" hidden><summary>Отдельные подписанные примечания</summary><div id="xdbNoteList"></div><label for="xdbNoteText">Новое примечание</label><textarea id="xdbNoteText" rows="2" maxlength="3500"></textarea><label for="xdbNotePin">Ваш ПИН для подписи примечания</label><input id="xdbNotePin" type="password" autocomplete="off"><button type="button" class="btn" id="xdbNoteSave">Подписать примечание</button><output id="xdbNoteResult" role="status"></output></details>
       </div>
       <div class="required-hint">Все поля со знаком * обязательны. Количество непосредственно зависимых этапов рассчитывается автоматически. Поле «Ссылка» остаётся пустым.</div>
     </div>
@@ -192,6 +195,28 @@
 
 <datalist id="projectNameOptions"></datalist><datalist id="initiatorOptions"></datalist><datalist id="executorOptions"></datalist><datalist id="enterpriseOptions"></datalist><datalist id="stageTitleOptions"></datalist>
 
+<div class="modal-backdrop" id="exchangeDbModal">
+  <section class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="xdbTitle">
+    <div class="modal-head"><h2 id="xdbTitle">Экспорт/импорт базы</h2><span class="spacer"></span><button class="btn icon" data-close="exchangeDbModal" aria-label="Закрыть"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
+    <div class="modal-body db-exchange">
+      <div class="preview-tabs"><button type="button" class="preview-tab" id="xdbExportTab">Экспортировать базу</button><button type="button" class="preview-tab" id="xdbImportTab">Импортировать базу</button></div>
+      <div id="xdbExportPane">
+        <p>В один зашифрованный файл войдут все сохранённые проекты, история изменений, подписанные реквизиты актов и профили сотрудников. Закрытые ключи останутся защищены личными ПИН.</p>
+      </div>
+      <div id="xdbImportPane" hidden>
+        <label>Файл обмена или прежняя база<input type="file" id="xdbFile" accept=".pcdb,.db,.sqlite,.sqlite3"></label>
+      </div>
+      <label>Парольная фраза файла обмена<input id="xdbPass" type="password" autocomplete="off" maxlength="1024"><small id="xdbPassHint">Укажите отдельную фразу от 12 символов. Передайте её получателю другим способом.</small></label>
+      <div id="xdbImportActions" hidden><button type="button" class="btn" id="xdbInspect">Распознать файл</button><div id="xdbMapping"></div><button type="button" class="btn" id="xdbPlan" hidden>Проверить изменения</button><div id="xdbPlanRows"></div></div>
+      <label><span id="xdbPinLabel">Ваш персональный ПИН</span><input id="xdbPin" type="password" inputmode="numeric" autocomplete="off"></label>
+      <label id="xdbCommentLabel" hidden>Комментарий к приёму или решению<input id="xdbComment" type="text" maxlength="1000"></label>
+      <div><button type="button" class="btn primary" id="xdbGo">Скачать базу</button></div>
+      <output id="xdbStatus" role="status" aria-live="polite"></output>
+      <details id="xdbReviewPane"><summary>Изменения на согласовании</summary><button type="button" class="btn" id="xdbRefresh">Показать список</button><div id="xdbReviews"></div></details>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close="exchangeDbModal">Закрыть</button></div>
+  </section>
+</div>
 <div class="modal-backdrop" id="importModal">
   <div class="modal modal-wide"><div class="modal-head"><h2>Импорт производственного цикла</h2><span class="spacer"></span><button class="btn icon" data-close="importModal" aria-label="Закрыть импорт"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
     <div class="modal-body"><p>Выберите заполненный файл .xlsx с листами «Проект» и «Этапы». Образец доступен в меню «Ещё».</p><div class="import-files import-excel-file">
@@ -242,6 +267,18 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="personalPinModal"><div class="modal">
+  <div class="modal-head"><h2>Сменить личный PIN</h2><span class="spacer"></span><button type="button" class="btn icon-only" data-close="personalPinModal" aria-label="Закрыть">×</button></div>
+  <form id="personalPinForm">
+    <div class="modal-body"><p>Личный PIN используется для входа и подписи. Парольная фраза базы не изменится.</p>
+      <label class="field">Текущий PIN<input id="currentPersonalPin" type="password" required autocomplete="current-password"></label>
+      <label class="field">Новый PIN<input id="newPersonalPin" type="password" required minlength="6" autocomplete="new-password"></label>
+      <label class="field">Повторите новый PIN<input id="repeatPersonalPin" type="password" required minlength="6" autocomplete="new-password"></label>
+      <div id="personalPinError" role="alert"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close="personalPinModal">Отмена</button><button id="savePersonalPinBtn" type="submit" class="btn primary">Сохранить PIN</button></div>
+  </form>
+</div></div>
 <div class="modal-backdrop" id="adminLoginModal" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle"><div class="modal"><div class="modal-head"><h2 id="adminLoginTitle">Вход администратора</h2><span class="spacer"></span><button class="btn icon" data-close="adminLoginModal" aria-label="Закрыть вход"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div><div class="modal-body"><p>Административные данные отделены от рабочего интерфейса. Для входа требуется ключ единственного администратора.</p><div class="form-grid"><div><label for="adminLoginUser">Администратор</label><select id="adminLoginUser"></select></div><div><label for="adminLoginPin">PIN администратора</label><input id="adminLoginPin" type="password" autocomplete="off" /></div></div><div id="adminLoginError"></div></div><div class="modal-foot"><button class="btn" data-close="adminLoginModal"><span class="ui-icon ui-icon-close" aria-hidden="true"></span>Отмена</button><button class="btn primary" id="confirmAdminLoginBtn"><span class="ui-icon ui-icon-login" aria-hidden="true"></span>Войти</button></div></div></div>
 
 <div class="modal-backdrop network-login-backdrop" id="networkLoginModal" role="dialog" aria-modal="true" aria-labelledby="networkLoginTitle"><div class="modal network-login-modal"><div class="modal-head"><div><span class="onboarding-step">Сетевая тестовая версия</span><h2 id="networkLoginTitle">Вход в общую рабочую папку</h2></div></div><div class="modal-body"><p>Выберите свой профиль. Одновременно могут работать не более трёх компьютеров.</p><div class="form-grid"><div><label for="networkLoginUser">Пользователь *</label><select id="networkLoginUser"></select></div><div><label for="networkLoginPin">Персональный PIN *</label><input id="networkLoginPin" type="password" autocomplete="off" placeholder="Введите свой PIN" /></div></div><div class="network-login-status" id="networkLoginStatus" role="status" aria-live="polite"></div></div><div class="modal-foot"><span class="network-limit-note">При входе администратора четвёртым будет сохранена работа и закрыта сессия последнего вошедшего обычного пользователя.</span><button class="btn" id="networkRetryBtn"><span class="ui-icon ui-icon-refresh" aria-hidden="true"></span>Повторить</button><button class="btn primary" id="networkLoginBtn"><span class="ui-icon ui-icon-login" aria-hidden="true"></span>Войти</button></div></div></div>
@@ -261,6 +298,7 @@
 <script defer src="dashboards/integration.js"></script>
 <script defer src="ui/user-administration.js"></script>
 <script defer src="ui/project-catalog.js"></script>
+<script defer src="ui/db-exchange.js"></script>
 <script defer src="ui/app.js"></script>
 </body>
 </html>

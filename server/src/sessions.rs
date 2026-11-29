@@ -70,7 +70,7 @@ impl Sessions {
 
 #[cfg(test)] mod tests {
     use super::*;
-    fn user(id:i64, role:&str)->AuditUserSummary { AuditUserSummary {id, display_name:format!("U{id}"),role:role.into(),key_fingerprint:"test".into(),active:true,created_at:String::new()} }
+    fn user(id:i64, role:&str)->AuditUserSummary { AuditUserSummary {id, display_name:format!("U{id}"),role:role.into(),key_fingerprint:"test".into(),active:true,deleted:false,created_at:String::new()} }
     #[test] fn admission_eviction_expiry_and_identity_are_server_owned() {
         let mut s = Sessions::new(3,Duration::from_secs(30));
         let (_,a)=s.login("",Some(user(1,"reviewer"))).unwrap();let a=a.unwrap();

@@ -2,9 +2,9 @@
  'use strict';
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const role=value=>({admin:'Администратор',reviewer:'Проверяющий',project_manager:'Руководитель проекта'}[value]||value);
- const event=value=>({project_created:'Создан проект',project_changed:'Изменён проект',project_saved:'Сохранён проект',stage_completed:'Подтверждено выполнение',dictionary_replaced:'Изменён справочник'}[value]||value);
+ const event=value=>({project_created:'Создан проект',project_deleted:'Проект удалён',project_changed:'Изменён проект',project_saved:'Сохранён проект',stage_completed:'Подтверждено выполнение',dictionary_replaced:'Изменён справочник'}[value]||value);
  const date=value=>{if(!value)return 'Пока нет записей';const m=String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/);return m?m[3]+'.'+m[2]+'.'+m[1]+' '+m[4]+' '+(m[5]==='Z'?'UTC':m[5]):String(value);};
- const stateOf=user=>({displayName:user.displayName,role:user.role,active:user.active,keyFingerprint:user.keyFingerprint});
+ const stateOf=user=>({displayName:user.displayName,role:user.role,active:user.active,deleted:Boolean(user.deleted),keyFingerprint:user.keyFingerprint});
  function create(options){
   const mount=options.container;let target=null,mode=null,request=0,offset=0,busy=false,result=null;
   const field=name=>mount.querySelector('[data-user-field="'+name+'"]');
@@ -15,13 +15,32 @@
   function buttons(disabled){busy=disabled;for(const node of mount.querySelectorAll('button,input,select,textarea'))node.disabled=(disabled&&!(mode==='statistics'&&node.dataset.userAction==='close'))||node.dataset.locked==='true';}
   function shell(user,nextMode){
    close();if(!current())return;target={...user};mode=nextMode;mount.hidden=false;mount.className='user-admin-panel';
-   mount.innerHTML='<div class="user-admin-head"><h3 tabindex="-1">'+(mode==='edit'?'Изменить пользователя: ':'Статистика пользователя: ')+esc(user.displayName)+'</h3><button type="button" class="btn small" data-user-action="close">Закрыть</button></div><div data-user-message aria-live="polite"></div>';
+   mount.innerHTML='<div class="user-admin-head"><h3 tabindex="-1">'+(mode==='edit'?'Изменить пользователя: ':mode==='delete'?'Удалить пользователя: ':'Статистика пользователя: ')+esc(user.displayName)+'</h3><button type="button" class="btn small" data-user-action="close">Закрыть</button></div><div data-user-message aria-live="polite"></div>';
   }
   function edit(user){
    shell(user,'edit');if(!target)return;
    const admin=user.role==='admin';
-   mount.insertAdjacentHTML('beforeend','<p class="user-admin-note">Изменяются только ФИО, роль и разрешение входа. Персональный PIN и ключ подписи сохраняются. PIN пользователя здесь недоступен.</p><form data-user-form="edit"><div class="user-admin-form"><label>ФИО<input data-user-field="name" maxlength="160" required value="'+esc(user.displayName)+'"></label><label>Роль<select data-user-field="role" '+(admin?'disabled data-locked="true"':'')+'>'+(admin?'<option value="admin">Администратор</option>':'<option value="project_manager" '+(user.role==='project_manager'?'selected':'')+'>Руководитель проекта</option><option value="reviewer" '+(user.role==='reviewer'?'selected':'')+'>Проверяющий</option>')+'</select></label><label class="user-admin-check user-admin-full"><input type="checkbox" data-user-field="active" '+(user.active?'checked':'')+' '+(admin?'disabled data-locked="true"':'')+'>Разрешить вход и подпись</label><label class="user-admin-full">Причина изменения<textarea data-user-field="comment" maxlength="2000" required></textarea></label><label>PIN администратора<input data-user-field="admin-pin" type="password" autocomplete="off" required></label></div><p class="user-admin-note">'+(admin?'Единственного администратора нельзя заблокировать или перевести в другую роль.':'Отключение запрещает новый вход и подтверждение изменений. Уже открытые данные не удаляются с другого компьютера.')+'</p><div class="user-admin-actions"><button class="btn primary" type="submit" data-user-action="save">Сохранить изменения</button><button class="btn" type="button" data-user-action="close">Отмена</button></div></form>');
+   mount.insertAdjacentHTML('beforeend','<p class="user-admin-note">Изменяются только ФИО, роль и разрешение входа. Персональный PIN и ключ подписи сохраняются. PIN пользователя здесь недоступен.</p><form data-user-form="edit"><div class="user-admin-form"><label>ФИО<input data-user-field="name" maxlength="160" required value="'+esc(user.displayName)+'"></label><label>Роль<select data-user-field="role" '+(admin?'disabled data-locked="true"':'')+'>'+(admin?'<option value="admin">Администратор</option>':'<option value="project_manager" '+(user.role==='project_manager'?'selected':'')+'>Руководитель проекта</option><option value="reviewer" '+(user.role==='reviewer'?'selected':'')+'>Проверяющий</option>')+'</select></label><label class="user-admin-check user-admin-full"><input type="checkbox" data-user-field="active" '+(user.active?'checked':'')+' '+(admin?'disabled data-locked="true"':'')+'>Разрешить вход и подпись</label><label class="user-admin-full">Причина изменения<textarea data-user-field="comment" maxlength="2000" required></textarea></label><label>PIN администратора<input data-user-field="admin-pin" type="password" autocomplete="off" required></label></div><p class="user-admin-note">'+(admin?'Роль администратора здесь не меняется.':'Отключение запрещает новый вход и подтверждение изменений. Уже открытые данные не удаляются с другого компьютера.')+'</p><div class="user-admin-actions"><button class="btn primary" type="submit" data-user-action="save">Сохранить изменения</button>'+(user.id!==current().id?'<button class="btn danger-outline" type="button" data-user-action="delete">Удалить пользователя…</button>':'')+'<button class="btn" type="button" data-user-action="close">Отмена</button></div></form>');
    mount.querySelector('h3').focus();
+  }
+  function remove(user){
+   shell(user,'delete');if(!target)return;
+   mount.insertAdjacentHTML('beforeend','<p class="user-admin-note">Вход и подпись для этого профиля будут отключены. Подписанные действия и имя автора сохранятся в журнале. Отменить удаление через список нельзя.</p><form data-user-form="delete"><div class="user-admin-form"><label class="user-admin-full">Причина удаления<textarea data-user-field="comment" maxlength="2000" required></textarea></label><label>Ваш PIN администратора<input data-user-field="admin-pin" type="password" autocomplete="off" required></label></div><div class="user-admin-actions"><button class="btn danger-outline" type="submit">Подтвердить удаление</button><button class="btn" type="button" data-user-action="close">Отмена</button></div></form>');
+   mount.querySelector('h3').focus();
+  }
+  async function confirmRemove(){
+   const admin=current();if(busy||!target||mode!=='delete'||!admin)return;
+   const user=target,pin=field('admin-pin').value,comment=field('comment').value.trim();
+   if(!pin||!comment){message('Укажите причину и введите свой PIN.');return;}
+   const ticket=++request,epoch=options.getEpoch();buttons(true);
+   try{
+    const result=await options.backend.deleteAuditUser({targetUserId:user.id,expected:stateOf(user),adminUserId:admin.id,adminPin:pin,comment});
+    if(ticket!==request||epoch!==options.getEpoch()||current()?.id!==admin.id)return;
+    await options.onSaved(result.user);
+    if(ticket!==request||epoch!==options.getEpoch())return;
+    mount.querySelector('form').remove();message(result.backupWarning||'Профиль удалён. Журнал подписей сохранён.',result.backupWarning?'err':'ok');
+   }catch(error){if(ticket===request&&epoch===options.getEpoch())message(String(error));}
+   finally{if(ticket===request){if(field('admin-pin'))field('admin-pin').value='';buttons(false);}}
   }
   function statistics(user){
    shell(user,'statistics');if(!target)return;
@@ -57,9 +76,9 @@
    }catch(error){if(ticket===request&&epoch===options.getEpoch())message(String(error));}
    finally{if(ticket===request){field('admin-pin').value='';buttons(false);}}
   }
-  mount.addEventListener('submit',e=>{e.preventDefault();if(mode==='edit')void save();else void load(0);});
+  mount.addEventListener('submit',e=>{e.preventDefault();if(mode==='edit')void save();else if(mode==='delete')void confirmRemove();else void load(0);});
   mount.addEventListener('input',e=>{if(mode==='statistics'&&!busy&&['from','to'].includes(e.target.dataset.userField)){result=null;offset=0;mount.querySelector('[data-user-statistics-result]').replaceChildren();message('Период изменён. Нажмите «Показать статистику».','info');}});
-  mount.addEventListener('click',e=>{const button=e.target.closest('[data-user-action]');if(!button||button.disabled)return;const name=button.dataset.userAction;if(name==='close')close();if(name==='all-time'){field('from').value='';field('to').value='';void load(0);}if(name==='previous')void load(Math.max(0,offset-50));if(name==='next')void load(offset+50);});
+  mount.addEventListener('click',e=>{const button=e.target.closest('[data-user-action]');if(!button||button.disabled)return;const name=button.dataset.userAction;if(name==='close')close();if(name==='delete'&&target)remove(target);if(name==='all-time'){field('from').value='';field('to').value='';void load(0);}if(name==='previous')void load(Math.max(0,offset-50));if(name==='next')void load(offset+50);});
   return Object.freeze({edit,statistics,close});
  }
  window.ProductionUserAdministration=Object.freeze({create});

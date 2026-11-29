@@ -1,0 +1,128 @@
+'use strict';
+(() => {
+  const $ = id => document.getElementById('xdb' + id);
+  const invoke = (name,args={})=>window.__TAURI__.core.invoke(name,args);
+  const labels={applied:'Применено',already_accounted:'Уже учтено',needs_review:'Требуется решение',rejected:'Отклонено'};
+  const fields={title:'Название',executor:'Исполнитель',start:'Начало',deadline:'Срок',comment:'Комментарий',addressees:'Адресаты',status:'Статус',parentUid:'Вышестоящий этап',sort:'Порядок','$create':'Новый этап','$delete':'Удаление','$note':'Отдельное примечание',name:'Проект',orderNo:'Заказ',topic:'Тематика'};
+  let mode='export', catalog=[], encoded='', plan=null, session=0, busy=false, firstRun=false;
+  function el(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
+  function status(t){$('Status').textContent=t}
+  function invalidate(){plan=null;$('PlanRows').replaceChildren();$('Go').disabled=mode==='import'}
+  function reset(){session++;busy=false;firstRun=false;catalog=[];encoded='';plan=null;
+    for(const id of ['Pin','Pass','Comment','File']) $(id).value='';
+    for(const id of ['Mapping','PlanRows','Reviews','Status']) $(id).replaceChildren();
+    $('ReviewPane').open=false;$('ReviewPane').hidden=false;$('ExportTab').disabled=false;$('PinLabel').textContent='Ваш персональный ПИН';
+  }
+  function tab(next){mode=next;$('ExportPane').hidden=next!=='export';$('ImportPane').hidden=next!=='import';$('ImportActions').hidden=next!=='import';$('CommentLabel').hidden=next!=='import'&&!$('ReviewPane').open;
+    $('ExportTab').classList.toggle('active',next==='export');$('ImportTab').classList.toggle('active',next==='import');
+    $('PassHint').textContent=next==='export'?'От 12 символов. Передайте фразу получателю отдельно.':'Введите фразу переданного файла. Для старой открытой базы оставьте поле пустым.';
+    $('Go').textContent=next==='export'?'Скачать базу':'Подписать и применить';$('Plan').hidden=true;$('Mapping').replaceChildren();invalidate();status('');}
+  function guarded(fn){return async()=>{if(busy)return;const generation=session;busy=true;try{await fn(()=>generation===session)}catch(e){if(generation===session)status(String(e?.message||e))}finally{if(generation===session)busy=false}}}
+  function open(first=false){
+    reset();firstRun=first;tab(first?'import':'export');
+    if(first){
+      $('ExportTab').disabled=true;$('ReviewPane').hidden=true;$('CommentLabel').hidden=true;
+      $('Go').textContent='Перенести базу';$('PinLabel').textContent='ПИН администратора из переносимой базы';
+      $('PassHint').textContent='Введите фразу, заданную при скачивании базы.';
+    }
+  }
+  function checkbox(label,key,box){
+    const line=el('label');line.className='checkline';
+    const input=el('input');input.type='checkbox';input.dataset[key]='1';
+    line.append(input,document.createTextNode(label));box.append(line);return input;
+  }
+  const addProfiles=()=>Boolean($('Mapping').querySelector('[data-profiles]')?.checked);
+  function profileReport(list,box){for(const line of list||[])box.append(el('p',line));}
+  function bootPreview(res){
+    const box=$('Mapping');
+    box.replaceChildren(el('p','Профилей: '+res.profiles+' · Проектов: '+res.projects+' · Записей журнала: '+res.events),
+      el('pre',res.sender+' · SHA-256 открытого ключа\n'+res.fingerprint));
+    checkbox('Я сверил отпечаток ключа с отправителем.','trust',box);
+    const label=el('label','Администратор переносимой базы'),select=el('select');select.dataset.admin='1';
+    for(const user of res.admins)select.append(new Option(user.name+' · '+user.fingerprint,user.id));
+    label.append(select);box.append(label);plan=res;$('Go').disabled=!res.admins.length;
+    status('Для переноса подтвердите личность администратора его прежним ПИН.');
+  }
+  function choices(){return Array.from($('Mapping').querySelectorAll('select[data-guid]'),n=>{
+    const links=Object.create(null);
+    for(const stage of n.parentElement.nextElementSibling?.querySelectorAll('select[data-stage]')||[]){
+      if(stage.value==='')throw Error('Укажите назначение каждого этапа старой базы.');
+      links[stage.dataset.stage]=stage.value==='new'?null:stage.value.slice(2);
+    }
+    return {guid:n.dataset.guid,target:Number(n.value),stageLinks:links};
+  })}
+  async function legacyStages(project,select,box){
+    const target=Number(select.value);box.replaceChildren();invalidate();
+    if(target<=0 || project.target!=null)return;
+    const label=el('p','Для каждого этапа из файла выберите соответствующий этап проекта или создайте новый.');box.append(label);
+    const local=await invoke('production_load_snapshot_by_id',{projectId:target});
+    if(!box.isConnected || Number(select.value)!==target)return;
+    for(const st of project.stageRefs){
+      const row=el('label','Из файла · № '+st.seq+' · '+st.title), input=el('select');
+      input.dataset.stage=st.uid;input.append(new Option('Выберите назначение',''),new Option('Создать новый этап','new'));
+      for(const v of local.stages)input.append(new Option('№ '+v.seq+' · '+v.title,'e:'+v.uid));
+      input.onchange=invalidate;row.append(input);box.append(row);
+    }
+  }
+  const args=()=>({data:encoded,passphrase:$('Pass').value});
+  const fmt=v=>v==null?'—':typeof v==='string'?v:JSON.stringify(v);
+  function details(list,container){container.replaceChildren();for(const p of list){const h=el('h3',p.project);container.append(h);
+    if(p.historyAdded)container.append(el('p','Записей исходного журнала: '+p.historyAdded));
+    if(!p.rows.length&&!p.receipt?.length)container.append(el('p','Карточка проекта сверена.'));
+    for(const r of p.rows){const d=el('details');d.append(el('summary',(r.repeat?'Повтор · ':'')+labels[r.state]+' · '+(fields[r.field]||r.field)),el('p',r.reason));
+      if(!r.repeat)d.append(el('pre','Этап: '+fmt(r.stage)+'\nБыло: '+fmt(r.before)+'\nНа принимающем компьютере: '+fmt(r.server)+'\nПрислано: '+fmt(r.incoming)));container.append(d)}
+    for(const r of p.receipt||[])container.append(el('p',(labels[r.state]||r.state)+' · '+r.reason));
+  }}
+  $('ExportTab').onclick=()=>{if(!busy)tab('export')};$('ImportTab').onclick=()=>{if(!busy&&!firstRun)tab('import')};
+  $('File').onchange=()=>{encoded='';$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()};
+  $('Pass').oninput=invalidate;
+  $('Inspect').onclick=guarded(async live=>{
+    invalidate();$('Plan').hidden=true;$('Mapping').replaceChildren();const f=$('File').files[0];if(!f||f.size>256*1024*1024)throw Error('Выберите файл до 256 МиБ.');
+    const url=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(Error('Не удалось прочитать выбранный файл.'));reader.readAsDataURL(f);
+    });
+    if(!live()||$('File').files[0]!==f)return;
+    encoded=url.slice(url.indexOf(',')+1);
+    if(firstRun){const res=await invoke('exchange_bootstrap_preview',args());if(live())bootPreview(res);return}
+    const res=await invoke('exchange_preview',{...args(),choices:null});if(!live())return;
+    catalog=res.complete?[]:await invoke('production_list_projects');if(!live())return;
+    status(res.complete?'Проекты сопоставлены по их идентификаторам. Проверьте изменения.':'Выберите назначение каждого проекта.');
+    const box=$('Mapping');box.replaceChildren(el('p','Источник: '+res.sender));
+    if(res.legacy||res.keys.length){for(const k of res.keys)box.append(el('pre',k.name+' · SHA-256 открытого ключа\n'+k.fingerprint));
+      const l=el('label');l.className='checkline';const ck=el('input');ck.type='checkbox';ck.dataset.trust='1';l.append(ck,document.createTextNode(res.legacy?'Происхождение старой базы проверено.':'Я сверил отпечатки новых ключей с отправителем.'));box.append(l)}
+    if(res.complete&&res.isAdmin)checkbox('Добавить отсутствующие профили из этой базы с прежними ПИН и ролями.','profiles',box).onchange=invalidate;
+    for(const p of res.projects){const l=el('label',p.name+' · заказ '+p.order+' · этапов '+p.stages);const s=el('select');s.dataset.guid=p.guid;
+      s.append(new Option('Пропустить',-1));
+      if(p.removed){s.disabled=true;s.value='-1';l.append(el('span',p.skipReason||'Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}
+      if(res.complete){s.append(new Option(p.target==null?'Будет создан':'Будет обновлён',p.target??0));s.value=String(p.target??0);s.hidden=true;l.append(el('span',s.selectedOptions[0].text),s);box.append(l);continue}
+      if(p.target==null){s.append(new Option('Создать самостоятельный проект',0));for(const a of catalog)s.append(new Option(a.name+' · '+a.orderNo+' · № '+a.projectId,a.projectId));s.value='-1'}
+      else{s.append(new Option('Обновить связанный проект № '+p.target,p.target));s.value=String(p.target)}
+      const stages=el('div');s.onchange=()=>{invalidate();if(res.legacy)legacyStages(p,s,stages).catch(e=>status(String(e)))};l.append(s);box.append(l,stages)}
+    $('Plan').hidden=false;
+  });
+  $('Plan').onclick=guarded(async live=>{invalidate();const res=await invoke('exchange_preview',{...args(),addProfiles:addProfiles(),choices:choices()});if(!live())return;plan=res;details(res.plan.projects,$('PlanRows'));profileReport(res.plan.newProfiles,$('PlanRows'));$('Go').disabled=false;status('Проверьте изменения. Для записи введите ПИН и комментарий.')});
+  $('Go').onclick=guarded(async live=>{
+    if(mode==='export'){const path=await invoke('exchange_export',{pin:$('Pin').value,passphrase:$('Pass').value});if(live()){status('Зашифрованный файл сохранён:\n'+path);$('Pin').value='';$('Pass').value=''}return}
+    if(!plan)throw Error('Сначала проверьте изменения.');
+    if(firstRun){
+      await invoke('exchange_bootstrap_commit',{...args(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),adminId:Number($('Mapping').querySelector('[data-admin]').value),pin:$('Pin').value});
+      if(live()){status('База перенесена. Открывается вход под прежними профилями.');await invoke('local_logout');location.reload()}return
+    }
+    const result=await invoke('exchange_commit',{...args(),addProfiles:addProfiles(),choices:choices(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value});if(!live())return;
+    details(result.projects,$('PlanRows'));profileReport(result.newProfiles,$('PlanRows'));plan=null;$('Go').disabled=true;$('Pin').value='';status('Приём записан.'+(result.backupWarning?' Резервная копия: '+result.backupWarning:''));
+  });
+  $('ReviewPane').ontoggle=()=>{$('CommentLabel').hidden=firstRun||(mode!=='import'&&!$('ReviewPane').open)};
+  $('Refresh').onclick=guarded(async live=>{const list=await invoke('exchange_reviews');if(!live())return;const box=$('Reviews');box.replaceChildren();
+    if(!list.length)box.append(el('p','Изменений на согласовании нет.'));
+    for(const r of list){const d=el('details');d.append(el('summary',r.project+' · '+(fields[r.op.field]||r.op.field)),el('p',r.reason),el('pre','Было: '+fmt(r.op.before)+'\nСейчас: '+fmt(r.server)+'\nПрислано: '+fmt(r.op.after)));
+      for(const [accept,t] of [[true,'Принять предложенное'],[false,'Оставить действующее']]){const b=el('button',t);b.className='btn';b.onclick=guarded(async valid=>{await invoke('exchange_resolve',{op:r.op.id,revision:r.revision,accept,pin:$('Pin').value,comment:$('Comment').value});if(valid()){d.remove();$('Pin').value='';status('Решение записано.')}});d.append(b)}box.append(d)}
+  });
+  let noteEpoch=0, noteProject=null,noteStage=null;
+  function stageNotes(project,stage){noteEpoch++;noteProject=project;noteStage=stage;$('StageNotes').hidden=!window.ProductionDesktop||!project||!stage;$('StageNotes').open=false;$('NoteText').value='';$('NotePin').value='';$('NoteResult').textContent='';$('NoteList').replaceChildren();}
+  async function showNotes(){const epoch=noteEpoch;const notes=await invoke('exchange_notes',{project:noteProject,stage:noteStage});if(epoch!==noteEpoch)return;
+    $('NoteList').replaceChildren(...notes.map(n=>el('p',n.author+' · '+n.at.slice(0,10)+' — '+n.after)));}
+  $('StageNotes').ontoggle=()=>{if($('StageNotes').open)showNotes().catch(e=>{$('NoteResult').textContent=String(e)})};
+  $('NoteSave').onclick=async()=>{const epoch=noteEpoch;$('NoteSave').disabled=true;try{await invoke('exchange_add_note',{project:noteProject,stage:noteStage,text:$('NoteText').value,pin:$('NotePin').value});if(epoch!==noteEpoch)return;$('NotePin').value='';$('NoteText').value='';$('NoteResult').textContent='Примечание подписано.';await showNotes()}catch(e){if(epoch===noteEpoch)$('NoteResult').textContent=String(e)}finally{$('NoteSave').disabled=false}};
+  window.ProductionDbExchange={open,reset,stageNotes};
+})();

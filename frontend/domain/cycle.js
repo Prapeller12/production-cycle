@@ -43,6 +43,14 @@
     while(stack.length){const item=stack.pop();out.push(item);for(const s of (groups.get(item.stage.uid)||[]).slice().reverse())stack.push({stage:s,depth:item.depth+1})}
     return out;
   }
+  function visibleStageRows(state,{hideDependents=false,honorCollapsed=false}={}){
+    const hidden=new Set(),collapsed=state.collapsed||{};
+    return preorder(state).filter(({stage,depth})=>{
+      if(honorCollapsed&&(collapsed.__root||hidden.has(stage.parentUid))){hidden.add(stage.uid);return false;}
+      if(honorCollapsed&&collapsed[stage.uid])hidden.add(stage.uid);
+      return !hideDependents||depth===0;
+    });
+  }
   function descendants(state,id){const out=new Set(),stack=[id];while(stack.length){for(const s of children(state,stack.pop())){if(s.uid===id)throw Error('Цикл.');if(!out.has(s.uid)){out.add(s.uid);stack.push(s.uid)}}}return out}
   function validate(state,{draft=false}={}){
     const errors=structureErrors(state),warnings=[];if(errors.length)return{errors,warnings};
@@ -63,5 +71,5 @@
     const status=projectStatus(state,now),projectDays=daysLeft(state.project.deadline,now);
     return{rows,counts,total:rows.length,donePercent:rows.length?Math.round(counts.done/rows.length*100):0,dueSoon,overdueHeld,status,projectDays,projectOverdue:status!=='done'&&projectDays!==null&&projectDays<0};
   }
-  Production.domain=Object.freeze({orderToken,stageId,validDate,today,daysLeft,fullDate,shortDate,children,structureErrors,preorder,descendants,validate,visualStatus,projectStatus,report});
+  Production.domain=Object.freeze({orderToken,stageId,validDate,today,daysLeft,fullDate,shortDate,children,structureErrors,preorder,visibleStageRows,descendants,validate,visualStatus,projectStatus,report});
 })();
