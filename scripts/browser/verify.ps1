@@ -26,7 +26,10 @@ if($Phase -eq 'desktop'){
   return
 }
 if($Phase -eq 'tls'){
-  node tests/browser-parity/https.cjs $kit $work
+  $serverRoot=Join-Path $work 'Сервер проверки'
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$serverRoot)
+  if(!(Test-Path -LiteralPath (Join-Path $serverRoot 'scripts/server/Configure-Server.ps1'))){throw 'Configuration script missing after ZIP extraction'}
+  node tests/browser-parity/https.cjs $serverRoot
   if($LASTEXITCODE){throw 'Trusted HTTPS, second client or persisted vault check failed'}
   . ./scripts/browser/browsers.ps1
   return

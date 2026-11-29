@@ -1,13 +1,12 @@
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),assert=require('node:assert/strict'),{spawn,execFileSync}=require('node:child_process');
-const tls=require('./https-utils.cjs'),[kit,work]=process.argv.slice(2);
+const tls=require('./https-utils.cjs'),root=path.resolve(process.argv[2]);
 async function main(){
-  const root=path.join(work,'Сервер проверки');fs.cpSync(kit,root,{recursive:true});
   const ip=Object.values(os.networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address;assert.ok(ip);
   const listener=net.createServer();await new Promise(r=>listener.listen(0,'0.0.0.0',r));const port=listener.address().port;await new Promise(r=>listener.close(r));
   const remote='https://'+ip+':'+port,local='https://127.0.0.1:'+port;
   const configure=path.join(root,'scripts/server/Configure-Server.ps1');
-  assert.ok(fs.existsSync(configure),'Missing script in extracted kit: '+configure+'; root contains '+fs.readdirSync(root).join(', '));
+  assert.ok(fs.existsSync(configure),'Missing script in extracted kit: '+configure);
   const configured=execFileSync(process.env.ComSpec||'cmd.exe',['/d','/c','CONFIGURE-SERVER.cmd','-Address',ip,'-Port',String(port)],{cwd:root,encoding:'utf8',timeout:30000});
   assert.ok(configured.includes(remote),'Published network address from Windows PowerShell');
   const settings=JSON.parse(fs.readFileSync(path.join(root,'config/server.json'),'utf8'));
