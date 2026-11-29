@@ -7,8 +7,13 @@ Copy-Item -LiteralPath frontend -Destination $Stage -Recurse
 node scripts/browser/prepare-assets.cjs "$Stage/frontend"
 if($LASTEXITCODE){throw 'Could not assemble the browser frontend from desktop assets'}
 Copy-Item config/server.json "$Stage/config/server.json"
-foreach($name in 'Common.ps1','Configure-Server.ps1','Install-Service.ps1','Remove-Service.ps1','Stop-Server.ps1'){Copy-Item "scripts/server/$name" "$Stage/scripts/server/$name"}
-Copy-Item docs/browser-start.txt "$Stage/КАК ЗАПУСТИТЬ.txt"
+# Windows PowerShell 5.1 reads unmarked UTF-8 scripts using the system code page.
+$utf8WithBom=[Text.UTF8Encoding]::new($true)
+foreach($name in 'Common.ps1','Configure-Server.ps1','Install-Service.ps1','Remove-Service.ps1','Stop-Server.ps1'){
+  $scriptText=[IO.File]::ReadAllText((Resolve-Path "scripts/server/$name"))
+  [IO.File]::WriteAllText("$Stage/scripts/server/$name",$scriptText,$utf8WithBom)
+}
+[IO.File]::WriteAllText("$Stage/КАК ЗАПУСТИТЬ.txt",[IO.File]::ReadAllText((Resolve-Path docs/browser-start.txt)),$utf8WithBom)
 [IO.File]::WriteAllText("$Stage/OFFLINE.cmd", "@echo off`r`nstart `"`" `"%~dp0production-cycle-server.exe`" --offline-workstation`r`n",[Text.Encoding]::ASCII)
 $source=$env:GITHUB_SHA
 if($env:GITHUB_EVENT_NAME -eq 'pull_request'){

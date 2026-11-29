@@ -2,11 +2,16 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),assert=require('node:assert/strict'),{spawn,execFileSync}=require('node:child_process');
 const tls=require('./https-utils.cjs'),[kit,work]=process.argv.slice(2);
 async function main(){
-  const root=path.join(work,'tls-concurrency');fs.cpSync(kit,root,{recursive:true});
+  const root=path.join(work,'Сервер проверки');fs.cpSync(kit,root,{recursive:true});
   const ip=Object.values(os.networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal)?.address;assert.ok(ip);
   const listener=net.createServer();await new Promise(r=>listener.listen(0,'0.0.0.0',r));const port=listener.address().port;await new Promise(r=>listener.close(r));
   const remote='https://'+ip+':'+port,local='https://127.0.0.1:'+port;
-  const config=path.join(root,'config/server.json'),v=JSON.parse(fs.readFileSync(config,'utf8'));Object.assign(v,{listen:'0.0.0.0:'+port,publicUrl:remote,tls:true});fs.writeFileSync(config,JSON.stringify(v));
+  const configure=path.join(root,'scripts/server/Configure-Server.ps1');
+  const configured=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',configure,'-Address',ip,'-Port',String(port)],{encoding:'utf8',timeout:30000});
+  assert.ok(configured.includes(remote),'Published network address from Windows PowerShell');
+  const settings=JSON.parse(fs.readFileSync(path.join(root,'config/server.json'),'utf8'));
+  assert.equal(settings.listen,'0.0.0.0:'+port);assert.equal(settings.tls,true);assert.equal(settings.publicUrl,remote);
+  assert.ok(fs.readFileSync(path.join(root,'Открыть_программу.url'),'ascii').includes(remote));
   const exe=path.join(root,'production-cycle-server.exe'),trust=tls.prepare(root);
   let process;
   async function start(){process=spawn(exe,['--root',root,'--serve'],{stdio:'ignore'});for(let i=0;i<90;i++){try{if((await tls.request(local+'/health',trust.pem)).status===200)return}catch{}await new Promise(r=>setTimeout(r,150))}throw Error('HTTPS readiness');}

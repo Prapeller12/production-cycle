@@ -159,6 +159,19 @@ async function run(name,binary,puppeteer){
     if(page)await page.screenshot({path:path.join(proof,name+'-error.png')}).catch(()=>{});
     throw error;
   }
-  finally{if(browser)await browser.close();if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}trust.remove();}
+  finally{
+    if(browser){
+      let timer;
+      try{
+        await Promise.race([browser.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Browser teardown timed out')),12000)})]);
+      }catch(error){
+        console.warn('Closing the test browser: '+error.message);
+        await browser.disconnect().catch(()=>{});
+        browser.process()?.kill();
+      }finally{clearTimeout(timer)}
+    }
+    if(host.exitCode===null){try{execFileSync(exe,['--root',root,'--stop'],{timeout:10000,stdio:'ignore'})}catch{host.kill()}}
+    trust.remove();
+  }
 }
 (async()=>{const p=await import('puppeteer-core'),failures=[];for(const name of selectedBrowser?[selectedBrowser]:['edge','chrome','firefox','yandex']){try{const bin=process.env['PC_'+name.toUpperCase()];if(!bin)throw Error('Branded browser could not be installed');await run(name,bin,p)}catch(e){console.error(name,e);failures.push(name+' '+e.message)}}if(failures.length)throw Error(failures.join('\n'));})().catch(e=>{console.error(e);process.exitCode=1});
