@@ -20,7 +20,8 @@ async function run(name,binary,puppeteer){
   let browser,page,step='start',errors=[];
   try{
     await until(async()=>{if(host.exitCode!==null)throw Error('Host stopped '+startup);try{return (await tls.request(url+'/health',trust.pem)).status===200}catch{return false}},'Server did not start '+startup);
-    browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:true,extraPrefsFirefox:{'security.enterprise_roots.enabled':true},timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
+    const downloadDir=path.join(temp,'downloads-'+name);fs.mkdirSync(downloadDir,{recursive:true});
+    browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:true,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('pageerror',e=>errors.push(String(e.message||e)));
     await page.goto(url);await page.waitForSelector('#phrase');
@@ -52,12 +53,18 @@ async function run(name,binary,puppeteer){
     await sleep(410);await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
     step='layout';await openExchange(page);await layout(page,name,proof);
     step='download';
-    await page.evaluate(()=>document.addEventListener('click',e=>{const a=e.target.closest('a[download]');if(a)window.lastDatabaseDownload=a.download},true));
     await fill(page,'#xdbPass',filePass);await fill(page,'#xdbPin',adminPin);await click(page,'#xdbGo');
-    await page.waitForFunction(()=>String(window.lastDatabaseDownload||'').endsWith('.pcdb'));
-    const exported=await page.evaluate(async (pin,passphrase)=>{const res=await fetch('/api/download',{method:'POST',headers:{'Content-Type':'application/json','X-Production-Request':'1'},body:JSON.stringify({pin,passphrase})});if(!res.ok)throw Error(await res.text());return [...new Uint8Array(await res.arrayBuffer())]},adminPin,filePass);
+    let fileName;
+    await until(()=>{fileName=fs.readdirSync(downloadDir).find(f=>/^ProductionCycle-[a-z0-9-]+\.pcdb$/i.test(f));return !!fileName},'Full database did not appear in browser downloads');
+    const exported=fs.readFileSync(path.join(downloadDir,fileName));
     assert.ok(exported.length>4096);assert.notEqual(Buffer.from(exported).subarray(0,16).toString(),'SQLite format 3\0');
     fs.writeFileSync(path.join(temp,name+'.pcdb'),Buffer.from(exported));
+    await call(page,'save_statistics_file',{name:'statistics-stages.csv',text:'\uFEFFПроект;Этап\r\nТест;Контроль'});
+    const csvPath=path.join(downloadDir,'statistics-stages.csv');
+    await until(()=>fs.existsSync(csvPath),'No statistics CSV in browser downloads');
+    const csv=fs.readFileSync(csvPath);
+    assert.equal(csv.toString('utf8'),'\uFEFFПроект;Этап\r\nТест;Контроль');
+
     step='idempotent import';
     await click(page,'#xdbImportTab');await (await page.$('#xdbFile')).uploadFile(source);await fill(page,'#xdbPass',filePass);await click(page,'#xdbInspect');await page.waitForSelector('#xdbPlan',{visible:true});
     if(await page.$('#xdbMapping [data-trust]'))await click(page,'#xdbMapping [data-trust]');

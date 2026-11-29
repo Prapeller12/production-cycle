@@ -32,7 +32,7 @@ use std::{path::PathBuf, sync::{Arc, atomic::AtomicBool}};
 fn main() {
     if let Err(error) = entry() {
         eprintln!("Производственный цикл — ошибка сервера\n{error}");
-        if !std::env::args().skip(1).any(|a| a.starts_with("--")) {
+        if std::env::args().skip(1).all(|arg| arg == "--offline-workstation") {
             launcher::notice(&format!("Не удалось открыть программу.\n\n{error}\n\nПроверьте, что ZIP распакован целиком на локальный диск."), true);
         }
         std::process::exit(1);

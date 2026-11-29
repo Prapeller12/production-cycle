@@ -46,7 +46,7 @@ impl App {
             "network_status" => {
                 if let Ok(current)=self.sessions.user(token){
                     let users=self.db.list_audit_users()?;
-                    let valid=match current{Some(current)=>users.iter().any(|u|u.id==current.id&&u.active&&u.key_fingerprint==current.key_fingerprint),None=>users.is_empty()};
+                    let valid=match current{Some(current)=>users.iter().any(|u|u.id==current.id&&u.active&&u.key_fingerprint==current.key_fingerprint&&u.role==current.role),None=>users.is_empty()};
                     if !valid{self.sessions.logout(token);}
                 }
                 return value(self.sessions.status(token));

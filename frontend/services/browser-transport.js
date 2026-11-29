@@ -13,7 +13,7 @@
     if(command==='save_statistics_file'){
       if(!/^[^/\\]+\.(csv|json)$/i.test(args.name))throw Error('Недопустимое имя статистического отчёта.');
       await invoke('validate_statistics_export',args);
-      return save(new Blob([args.text.replace(/^\uFEFF/,'')],{type:args.name.endsWith('.json')?'application/json':'text/plain;charset=utf-8'}),args.name);
+      return save(new Blob(['\uFEFF',args.text.replace(/^\uFEFF+/,'')],{type:args.name.endsWith('.json')?'application/json':'text/csv;charset=utf-8'}),args.name);
     }
     const download=command==='exchange_export';
     const path=download?'/api/download':fullFileCommands.has(command)?'/api/exchange':'/api/invoke';
