@@ -15,11 +15,12 @@ $releaseExe = Join-Path $root 'production-cycle-server.exe'
 $portSpecified = $PSBoundParameters.ContainsKey('Port')
 $mutex = $null
 $ownsMutex = $false
+$stage = 'Проверка комплекта'
 
 function Select-ServerAddress {
-    $interfaces = @(Get-NetIPInterface -AddressFamily IPv4 -ConnectionState Connected |
+    $interfaces = @(Get-NetIPInterface -AddressFamily IPv4 -ConnectionState Connected -ErrorAction SilentlyContinue |
         Select-Object -ExpandProperty InterfaceIndex)
-    $choices = @(Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred |
+    $choices = @(Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue |
         Where-Object { $interfaces -contains $_.InterfaceIndex -and !$_.SkipAsSource -and
             $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)' } |
         Sort-Object IPAddress -Unique)
@@ -62,6 +63,28 @@ function Get-OwnService {
     if ($info.PathName -match ('^\s*(?:"{0}"|{0})\s+--service(?:\s|$)' -f $quotedPath)) { return $service }
 }
 
+function Start-ServerHost {
+    if ($service) { Start-Service -Name $service.Name; return }
+    # Pass literal Windows paths, including brackets, directly to CreateProcess.
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $releaseExe
+    $start.WorkingDirectory = $root
+    $start.Arguments = '--serve'
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Wait-ServerReady([Diagnostics.Process]$Process) {
+    $until = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        if (Test-ThisServer) { return $true }
+        if ($Process -and $Process.HasExited) { return $false }
+        Start-Sleep -Milliseconds 350
+    } while ([DateTime]::UtcNow -lt $until)
+    return $false
+}
+
 function Enable-OfficeAccess([int]$Number, [string]$InstanceId) {
     $name = "ProductionCycle-Office-$InstanceId-$Number"
     $existing = Get-NetFirewallRule -Name $name -PolicyStore PersistentStore -ErrorAction SilentlyContinue
@@ -100,6 +123,7 @@ try {
     try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (!$ownsMutex) { throw 'Для этой папки уже открыт другой сценарий запуска. Дождитесь его завершения.' }
 
+    $stage = 'Чтение настроек и проверка этой копии'
     $oldBytes = [IO.File]::ReadAllBytes($configPath)
     $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
     $public = [uri]$config.publicUrl
@@ -129,6 +153,7 @@ try {
         }
     } else {
         if (!$public.IsLoopback -or $public.Scheme -ne 'http') { throw 'Проверьте текущую конфигурацию сервера перед настройкой HTTPS.' }
+        $stage = 'Выбор сети'
         if (!$Address) { $Address = Select-ServerAddress } else { $Address = $Address.Trim() }
         $kind = [uri]::CheckHostName($Address)
         if ($kind -notin @('Dns','IPv4') -or $Address -notmatch '^[A-Za-z0-9.-]+$' -or
@@ -138,7 +163,9 @@ try {
         if ((Test-PortInUse $Port) -and !($running -and $public.Port -eq $Port)) {
             throw "Порт $Port уже занят. Для первого запуска выберите согласованный свободный порт параметром -Port."
         }
+        $stoppedForSetup = $false
         if ($running) {
+            $stage = 'Переход с локального сервера на HTTPS'
             Write-Host "Сейчас работает локальная копия $($public.AbsoluteUri). Переход на HTTPS требует её перезапуска."
             $answer = Read-Host 'После сохранения работы сотрудниками введите ДА для перезапуска. Enter оставит сервер в работе'
             if ($answer -notin @('ДА','YES')) { Write-Host 'Сервер продолжает работать с прежними настройками.'; return }
@@ -148,6 +175,7 @@ try {
             } elseif ((Invoke-ProductionExe -Root $root -Arguments @('--stop')) -ne 0) {
                 throw 'Штатная остановка не завершилась. Дождитесь освобождения базы и повторите запуск.'
             }
+            $stoppedForSetup = $true
             $running = $false
         }
         # The supplied configuration tool writes JSON before validating TLS. Restore
@@ -155,6 +183,7 @@ try {
         $publicCert = Join-Path $root 'server.cer'
         $certBytes = $null
         if (Test-Path -LiteralPath $publicCert) { $certBytes = [IO.File]::ReadAllBytes($publicCert) }
+        $stage = 'Настройка HTTPS и сертификата'
         try {
             & $configure -Address $Address -Port $Port
             $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
@@ -166,21 +195,20 @@ try {
                 [IO.File]::WriteAllBytes($configPath, $oldBytes)
             }
             if ($null -ne $certBytes) { [IO.File]::WriteAllBytes($publicCert, $certBytes) }
+            if ($stoppedForSetup) {
+                $previousProcess = Start-ServerHost
+                if (!(Wait-ServerReady $previousProcess)) { throw "Настройка восстановлена, но прежний сервер не подтвердил запуск. $reason" }
+                Write-Host 'Прежний локальный сервер снова работает. После перезапуска хранилище открывает оператор.'
+            }
             throw "Настройка HTTPS не завершена. Возвращена прежняя конфигурация. $reason"
         }
     }
 
     if (!$running) {
         if (Test-PortInUse $Port) { throw "Порт $Port уже занят, а штатная проверка этой папки не прошла. Проверьте запущенные процессы сервера." }
-        $process = $null
-        if ($service) { Start-Service -Name $service.Name }
-        else { $process = Start-Process -FilePath $releaseExe -ArgumentList '--serve' -WorkingDirectory $root -PassThru }
-        $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        do {
-            if (Test-ThisServer) { $running = $true; break }
-            if ($process -and $process.HasExited) { break }
-            Start-Sleep -Milliseconds 350
-        } while ([DateTime]::UtcNow -lt $deadline)
+        $stage = 'Запуск EXE и проверка готовности'
+        $process = Start-ServerHost
+        $running = Wait-ServerReady $process
         if (!$running) {
             $null = Invoke-ProductionExe -Root $root -Arguments @('--check')
             throw "Сервер из папки $root не подтвердил запуск. Проверьте доступ к каталогу данных и порт $Port."
@@ -192,13 +220,14 @@ try {
     Write-Host "На самом сервере: $operatorUrl"
     Write-Host "Ссылка для сотрудников: $($public.AbsoluteUri)"
     Write-Host 'Откройте хранилище на сервере. Для существующей базы введите прежнюю парольную фразу.'
+    $stage = 'Настройка доступа из локальной подсети'
     if ($OpenFirewall) { Enable-OfficeAccess $Port $instanceId }
     if (!$NoBrowser) {
         try { Start-Process -FilePath $operatorUrl }
         catch { Write-Warning "Откройте вручную в браузере: $operatorUrl" }
     }
 } catch {
-    Write-Host ('Ошибка: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host ('Ошибка на этапе «{0}» (строка {1}): {2}' -f $stage, $_.InvocationInfo.ScriptLineNumber, $_.Exception.Message) -ForegroundColor Red
     exit 1
 } finally {
     if ($ownsMutex) { $mutex.ReleaseMutex() }

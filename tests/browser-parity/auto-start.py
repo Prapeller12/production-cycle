@@ -34,6 +34,8 @@ def run(folder, args=(), entry='cmd', text='', success=True):
         cmd = [powershell, '-NoProfile', '-Command', args]
     elif entry == 'ps1':
         cmd = [powershell, '-NoProfile', '-File', str(folder / 'Start-ProductionCycle.ps1'), '-NoBrowser', *args]
+    elif entry == 'click':
+        cmd = ['cmd.exe', '/d', '/c', 'START-SERVER.cmd']
     else:
         cmd = ['cmd.exe', '/d', '/c', 'START-SERVER.cmd', '-NoBrowser', *args]
     # A detached server must never extend a pipe's lifetime in the test harness.
@@ -82,10 +84,11 @@ def free_port():
 with tempfile.TemporaryDirectory(prefix='Production cycle scenario ') as tmp:
     base=Path(tmp)
     kit=fresh(base,'Проверка отдела [А]')
-    port=free_port()
+    port='8443'
     phrase=secrets.token_urlsafe(26)
     try:
-        run(kit, ['-Port',port],text='1\n')
+        report=run(kit, entry='click',text='1\r\n\r\n')
+        assert 'WARNING:' not in report and 'ПРЕДУПРЕЖДЕНИЕ:' not in report, 'Default browser request failed'
         assert native(kit,'--check')==0 and config(kit)['tls'] and config(kit)['listen']==f'0.0.0.0:{port}'
         print('PASS: double-click entry, real adapter selection, new HTTPS configuration, native instance health',flush=True)
         material=stamp(kit);old_pid=pid(kit)
