@@ -36,7 +36,12 @@ function Select-ServerAddress {
         Write-Host ('  {0}. {1}  ({2})' -f ($i + 1), $choices[$i].IPAddress, $choices[$i].InterfaceAlias)
     }
     do {
-        $answer = Read-Host 'Введите номер строки или 0 для выхода'
+        $prompt = 'Введите номер строки или 0 для выхода'
+        if ([Console]::IsInputRedirected) {
+            Write-Host $prompt
+            $answer = [Console]::ReadLine()
+        } else { $answer = Read-Host $prompt }
+        if ($null -eq $answer) { throw 'Для запуска без ввода выберите сеть параметром -Address.' }
         if ($answer -eq '0') { throw 'Выбор сети отменён. Конфигурация сохранена в прежнем виде.' }
         $number = 0
         if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $choices.Count) {
@@ -163,6 +168,11 @@ try {
         if ((Test-PortInUse $Port) -and !($running -and $public.Port -eq $Port)) {
             throw "Порт $Port уже занят. Для первого запуска выберите согласованный свободный порт параметром -Port."
         }
+        # The supplied configuration tool writes JSON before validating TLS. Restore
+        # the old settings on failure, including an existing public certificate.
+        $publicCert = Join-Path $root 'server.cer'
+        $certBytes = $null
+        if (Test-Path -LiteralPath $publicCert) { $certBytes = [IO.File]::ReadAllBytes($publicCert) }
         $stoppedForSetup = $false
         if ($running) {
             $stage = 'Переход с локального сервера на HTTPS'
@@ -178,11 +188,6 @@ try {
             $stoppedForSetup = $true
             $running = $false
         }
-        # The supplied configuration tool writes JSON before validating TLS. Restore
-        # the old settings on failure, including an existing public certificate.
-        $publicCert = Join-Path $root 'server.cer'
-        $certBytes = $null
-        if (Test-Path -LiteralPath $publicCert) { $certBytes = [IO.File]::ReadAllBytes($publicCert) }
         $stage = 'Настройка HTTPS и сертификата'
         try {
             & $configure -Address $Address -Port $Port

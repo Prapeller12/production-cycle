@@ -146,9 +146,17 @@ with tempfile.TemporaryDirectory(prefix='Production cycle scenario ') as tmp:
     try:
         alias="function Get-NetIPInterface { [pscustomobject]@{InterfaceIndex=4} }; "
         values="function Get-NetIPAddress { foreach($n in 1,2) { [pscustomobject]@{InterfaceIndex=4;IPAddress=('192.0.2.'+$n);InterfaceAlias=('LAN'+$n);SkipAsSource=$false} } }; "
+        initial_bytes=(multi/'config/server.json').read_bytes()
+        run(multi,entry='output',args=alias+values+"& .\\Start-ProductionCycle.ps1 -NoBrowser; exit $LASTEXITCODE",success=False)
+        assert (multi/'config/server.json').read_bytes()==initial_bytes
+        only_one=values.replace('in 1,2','in 1')
+        run(multi,entry='output',args=alias+only_one+f"& .\\Start-ProductionCycle.ps1 -Port {free_port()} -NoBrowser; exit $LASTEXITCODE")
+        assert urlparse(config(multi)['publicUrl']).hostname=='192.0.2.1'
+        native(multi,'--stop')
+        multi=fresh(base,'Second interface')
         run(multi,entry='output',args=alias+values+f"& .\\Start-ProductionCycle.ps1 -Port {free_port()} -NoBrowser; exit $LASTEXITCODE",text='\n2\n')
         assert urlparse(config(multi)['publicUrl']).hostname=='192.0.2.2'
-        print('PASS: two simulated NIC addresses, blank selection retried, second adapter selected',flush=True)
+        print('PASS: one simulated NIC selected automatically, multiple NICs with EOF fail without changing config, blank input retried, second adapter selected',flush=True)
     finally: native(multi,'--stop',ok=False)
 
     live=fresh(base,'Existing HTTP')
@@ -164,9 +172,13 @@ with tempfile.TemporaryDirectory(prefix='Production cycle scenario ') as tmp:
         assert native(live,'--check')==0
         run(live,['-Address','office-server','-Port',newport],text='\n')
         assert proc.poll() is None and cf.read_bytes()==prior and pid(live)==proc.pid
+        (live/'tls').write_text('simulate an unwritable TLS directory')
+        run(live,['-Address','office-server','-Port',newport],text='YES\n',success=False)
+        assert cf.read_bytes()==prior and native(live,'--check')==0
+        (live/'tls').unlink()
         run(live,['-Address','office-server','-Port',newport],text='YES\n')
         assert proc.wait(10)==0 and config(live)['dataDirectory']=='custom-data' and native(live,'--check')==0
-        print('PASS: existing local HTTP uses consent before graceful transition, custom data folder retained',flush=True)
+        print('PASS: existing local HTTP uses consent, failed reconfiguration restarts previous HTTP server, final migration retains the custom data folder',flush=True)
     finally:
         native(live,'--stop',ok=False)
         if proc.poll() is None:proc.terminate();proc.wait(10)
