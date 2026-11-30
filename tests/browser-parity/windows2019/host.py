@@ -65,9 +65,10 @@ def prepare():
     pth = CD/'python/python312._pth'
     with pth.open('a',encoding='ascii') as stream:
         stream.write('\nLib/site-packages\n')
+    # Cross-platform pip resolves OS markers on Linux. Trio needs CFFI in the guest.
     call(sys.executable,'-m','pip','install','--disable-pip-version-check','--only-binary=:all:',
          '--platform','win_amd64','--python-version','3.12','--implementation','cp',
-         '--target',CD/'python/Lib/site-packages','selenium==4.27.1')
+         '--target',CD/'python/Lib/site-packages','selenium==4.27.1','cffi>=1.14')
     release, = (Path(os.environ['RUNNER_TEMP'])/'verified-browser').rglob('*.zip')
     assert hashlib.sha256(release.read_bytes()).hexdigest() == RELEASE_SHA
     shutil.copyfile(release,CD/'release.zip')

@@ -4,11 +4,9 @@ import hashlib
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
-import time
 import traceback
 import winreg
 from datetime import datetime, timezone
@@ -93,7 +91,7 @@ def browser():
         execute(cmd, cwd=kit)
         cfg = json.loads((kit / 'config/server.json').read_text(encoding='utf-8-sig'))
         assert cfg['tls'] and cfg['listen'].endswith(':8443'), cfg['listen']
-        execute(['certutil.exe', '-user', '-f', '-addstore', 'Root', str(kit / 'server.cer')])
+        execute(['certutil.exe', '-f', '-addstore', 'Root', str(kit / 'server.cer')])
         execute([exe, '--stop'], cwd=kit)
         os.environ['CYCLE_VAULT_TEST_URL'] = 'https://localhost:8443/'
         receipt = ROOT / 'browser-result.json'
