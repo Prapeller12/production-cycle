@@ -87,6 +87,7 @@ jobs:
           }
           Copy-Item "$env:LOCAL_TEST_ROOT/temp/self-test-*.json" dist/local-window-qa
       - name: Verify the native window and printed PDFs
+        if: ${{ !cancelled() && env.LOCAL_TEST_ROOT != '' }}
         shell: pwsh
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

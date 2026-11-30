@@ -48,6 +48,7 @@ async function open(previousPhrase){
     browser=await chromium.connectOverCDP(url);
     const page=await until(()=>browser.contexts()[0]?.pages().find(p=>p.url().includes('production.localhost')),'native page');
     await page.waitForFunction(()=>window.ProductionDesktop&&!window.ProductionShared&&!window.ProductionServer);
+    await page.addLocatorHandler(page.locator('#onboardingModal.open'),modal=>modal.locator('[data-close="onboardingModal"]').first().click({force:true}));
     const invoke=(n,a={})=>page.evaluate(([name,args])=>window.__TAURI__.core.invoke(name,args),[n,a]);
     return {page,invoke,stop,start};
   }catch(error){await stop();throw error;}
@@ -107,6 +108,7 @@ async function login(run,id,pin){
     const restored=await invoke('backup_restore',{fileName:download.fileName,adminUserId:admin.id,adminPin:pin,expectedCreatedAt:download.createdAt});
     assert.equal(restored.integrityCheck,'ok');
     assert.equal((await invoke('production_load_snapshot_by_id',{projectId})).stages[0].comment,'Состояние для автоматической копии');
+    console.log('Automatic backup replaced and restored at '+observed+' seconds');
     assert.notEqual(fs.readFileSync(path.join(data,'production-cycle.db')).subarray(0,15).toString(),'SQLite format 3');
     assert.ok(fs.statSync(path.join(data,'vault-key.dpapi')).size>32);
     await run.stop();
@@ -120,6 +122,7 @@ async function login(run,id,pin){
     const events=await run.invoke('audit_list_events',{projectId});
     assert.equal(events.find(e=>e.eventId===signed.changeEventId).keyFingerprint,reviewer.keyFingerprint);
   }finally{await run.stop();}
+  console.log('Raw desktop file, restored reviewer and restart passed.');
   fs.renameSync(data,path.join(path.dirname(root),'offline-full-transfer-test'));
   fs.mkdirSync(data,{recursive:true});
   fs.copyFileSync(path.join(fixtures,'prior.db'),path.join(data,'production-cycle.db'));
