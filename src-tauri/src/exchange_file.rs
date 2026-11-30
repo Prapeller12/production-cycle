@@ -277,6 +277,8 @@ mod desktop_file_checks {
             let before=contents(&original); let after=contents(&restored);
             assert!(before==after,"Rows or values differ in {name}: {} vs {}",before.len(),after.len());
         }
+        let audit = crate::production::ProductionDb::verify_stored_audit(&restored, None).unwrap();
+        println!("Audit verification issues: {}",audit.errors.len());
         println!("Verified source columns and rows: projects={}, stages={}, profiles={}, events={}",image.project_count(),image.stage_count(),image.profile_count(),image.event_count());
     }
 }

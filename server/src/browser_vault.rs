@@ -21,12 +21,14 @@ impl Host {
         if !config::local_path(&data){return Err("Хранилище сервера должно быть на локальном диске.".into());}
         let db = data.join("production-cycle.db");
         let key = data.join("vault-key.dpapi");
-        crate::vault::check_browser_files(&db)?;
+        let has_data = crate::vault::browser_file_has_data(&db)?;
         let mut host = Self { app: None, data, _lock: lock, form_token: uuid::Uuid::new_v4(),
                               failures: 0, since: Instant::now() };
         if key.try_exists().map_err(|e|e.to_string())? {
             crate::vault::unlock_browser(&db, crate::windows_key::load(&key)?)?;
-        } else if db.try_exists().map_err(|e|e.to_string())? && !crate::vault::plaintext(&db) {
+        } else if crate::vault::uses_windows_key(&db)? {
+            return Err("Отсутствует vault-key.dpapi для зашифрованной базы. Восстановите его из копии этой установки под прежней учётной записью Windows либо перенесите полную выгрузку в отдельную установку.".into());
+        } else if has_data && !crate::vault::plaintext(&db) {
             // A previous release encrypted this file with a phrase that only its owner knows.
             return Ok(host);
         } else {
@@ -37,15 +39,18 @@ impl Host {
             crate::vault::unlock_browser(&db, secret)?;
         }
         host.app = Some(App::open(host.data.clone(), config)?);
+        crate::vault::remember_windows_key(&db)?;
         Ok(host)
     }
     fn unlock(&mut self, config:&Config, phrase:Zeroizing<String>)->Result<(),String>{
         if self.app.is_some(){return Ok(());}
         let path=self.data.join("production-cycle.db");
-        crate::vault::check_browser_files(&path)?;
+        if !crate::vault::browser_file_has_data(&path)? {return Err("Исходная база исчезла. Перезапустите сервер после восстановления файла.".into());}
         crate::vault::unlock_browser(&path,phrase.clone())?;
         crate::windows_key::save(&self.data.join("vault-key.dpapi"), &phrase)?;
-        self.app=Some(App::open(self.data.clone(),config)?);
+        let app=App::open(self.data.clone(),config)?;
+        crate::vault::remember_windows_key(&path)?;
+        self.app=Some(app);
         Ok(())
     }
 }
