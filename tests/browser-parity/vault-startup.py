@@ -52,12 +52,15 @@ try:
         return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR,selector)))
     phrase='Стенд & база + 12345'
     browser.get(url)
-    assert field('form').get_attribute('method')=='post'
-    field('#phrase').send_keys(phrase)
-    field('#confirm').send_keys(phrase+'x',Keys.ENTER)
-    assert 'совпадать' in field('output').text
-    field('#phrase').send_keys(phrase)
-    field('#confirm').send_keys(phrase,Keys.ENTER)
+    if os.environ.get('CYCLE_QA_CURRENT'):
+        assert not browser.find_elements(By.ID,'phrase')
+    else:
+        assert field('form').get_attribute('method')=='post'
+        field('#phrase').send_keys(phrase)
+        field('#confirm').send_keys(phrase+'x',Keys.ENTER)
+        assert 'совпадать' in field('output').text
+        field('#phrase').send_keys(phrase)
+        field('#confirm').send_keys(phrase,Keys.ENTER)
     field('#xdbFirstImport')
     for _ in range(2):
         browser.refresh()
@@ -73,15 +76,18 @@ try:
     host=start()
     browser.get(url)
     assert not browser.find_elements(By.ID,'confirm')
-    field('#phrase').send_keys('Ошибка теста 123456',Keys.ENTER)
-    assert field('output').text
-    assert not browser.find_elements(By.ID,'confirm')
-    field('#phrase').send_keys(phrase,Keys.ENTER)
+    if os.environ.get('CYCLE_QA_CURRENT'):
+        assert not browser.find_elements(By.ID,'phrase')
+    else:
+        field('#phrase').send_keys('Ошибка теста 123456',Keys.ENTER)
+        assert field('output').text
+        assert not browser.find_elements(By.ID,'confirm')
+        field('#phrase').send_keys(phrase,Keys.ENTER)
     assert 'Оператор стенда' in field('#networkLoginUser').text
     field('#networkLoginPin').send_keys('794125',Keys.ENTER)
     field('#personalPinBtn')
     print('BROWSER: the original profile opened after restarting the EXE', flush=True)
-    result=dict(browser=family,version=version,create=True,reloads=2,wrongPhraseRejected=True,reopened=True,profilePreserved=True)
+    result=dict(browser=family,version=version,create=True,reloads=2,wrongPhraseRejected=not bool(os.environ.get("CYCLE_QA_CURRENT")),automaticOpen=bool(os.environ.get("CYCLE_QA_CURRENT")),reopened=True,profilePreserved=True)
     Path(report).write_text(json.dumps(result),encoding='utf8')
     print('STARTUP PASS',json.dumps(result))
 finally:

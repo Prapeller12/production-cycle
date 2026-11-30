@@ -37,7 +37,7 @@
     if(first){
       $('ExportTab').disabled=true;$('ReviewPane').hidden=true;$('CommentLabel').hidden=true;
       $('Go').textContent='Перенести базу';$('PinLabel').textContent='ПИН администратора из переносимой базы';
-      $('PassHint').textContent='Введите фразу, заданную при скачивании базы.';
+      $('PassHint').textContent='Для обычного файла .db оставьте поле пустым. Для защищённого .pcdb введите фразу файла.';
     }
   }
   function checkbox(label,key,box){
@@ -49,9 +49,9 @@
   function profileReport(list,box){for(const line of list||[])box.append(el('p',line));}
   function bootPreview(res){
     const box=$('Mapping');
-    box.replaceChildren(el('p','Профилей: '+res.profiles+' · Проектов: '+res.projects+' · Записей журнала: '+res.events),
-      el('pre',res.sender+' · SHA-256 открытого ключа\n'+res.fingerprint));
-    checkbox('Я сверил отпечаток ключа с отправителем.','trust',box);
+    box.replaceChildren(el('p','Профилей: '+res.profiles+' · Проектов: '+res.projects+' · Этапов: '+res.stages+' · Записей журнала: '+res.events),
+      el('pre',(res.desktop?'База настольной программы · SHA-256 файла':res.sender+' · SHA-256 открытого ключа')+'\n'+res.fingerprint));
+    checkbox(res.desktop?'Я проверил источник и состав базы.':'Я сверил отпечаток ключа с отправителем.','trust',box);
     const label=el('label','Администратор переносимой базы'),select=el('select');select.dataset.admin='1';
     for(const user of res.admins)select.append(new Option(user.name+' · '+user.fingerprint,user.id));
     label.append(select);box.append(label);plan=res;$('Go').disabled=!res.admins.length;
@@ -108,7 +108,7 @@
     const box=$('Mapping');box.replaceChildren(el('p','Источник: '+res.sender));
     if(res.legacy||res.keys.length){for(const k of res.keys)box.append(el('pre',k.name+' · SHA-256 открытого ключа\n'+k.fingerprint));
       const l=el('label');l.className='checkline';const ck=el('input');ck.type='checkbox';ck.dataset.trust='1';ck.onchange=updateSignature;l.append(ck,document.createTextNode(res.legacy?'Происхождение старой базы проверено.':'Я сверил отпечатки новых ключей с отправителем.'));box.append(l)}
-    if(res.complete&&res.isAdmin)checkbox('Добавить отсутствующие профили из этой базы с прежними ПИН и ролями.','profiles',box).onchange=invalidate;
+    if(res.profiles!=null&&res.isAdmin)checkbox('Добавить отсутствующие профили из этой базы с прежними ПИН и ролями.','profiles',box).onchange=invalidate;
     for(const p of res.projects){const l=el('label',p.name+' · заказ '+p.order+' · этапов '+p.stages);const s=el('select');s.dataset.guid=p.guid;s.dataset.name=p.name;
       s.append(new Option('Пропустить',-1));
       if(p.removed){s.disabled=true;s.value='-1';l.append(el('span',p.skipReason||'Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}

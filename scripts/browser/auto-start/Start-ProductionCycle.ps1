@@ -203,7 +203,7 @@ try {
             if ($stoppedForSetup) {
                 $previousProcess = Start-ServerHost
                 if (!(Wait-ServerReady $previousProcess)) { throw "Настройка восстановлена, но прежний сервер не подтвердил запуск. $reason" }
-                Write-Host 'Прежний локальный сервер снова работает. После перезапуска хранилище открывает оператор.'
+                Write-Host 'Прежний локальный сервер снова работает. Откройте программу по её прежнему адресу.'
             }
             throw "Настройка HTTPS не завершена. Возвращена прежняя конфигурация. $reason"
         }
@@ -224,7 +224,7 @@ try {
     Write-Host 'Сервер из этой папки подтвердил готовность.' -ForegroundColor Green
     Write-Host "На самом сервере: $operatorUrl"
     Write-Host "Ссылка для сотрудников: $($public.AbsoluteUri)"
-    Write-Host 'Откройте хранилище на сервере. Для существующей базы введите прежнюю парольную фразу.'
+    Write-Host 'Войдите под своим профилем с личным ПИН. При обновлении старой зашифрованной установки прежняя фраза потребуется один раз.'
     $stage = 'Настройка доступа из локальной подсети'
     if ($OpenFirewall) { Enable-OfficeAccess $Port $instanceId }
     if (!$NoBrowser) {

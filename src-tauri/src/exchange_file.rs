@@ -74,8 +74,8 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
         .map_err(err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
-    if ids.is_empty() || ids.len() > 1000 {
-        return Err("Нет проектов либо превышен предел в 1000 проектов.".into());
+    if ids.len() > 1000 {
+        return Err("Превышен предел в 1000 проектов.".into());
     }
     let mut parts = vec![];
     for n in ids {
@@ -93,6 +93,11 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
             history: vec![],
         })
     }
+    let has_profiles = ordinary(c, "audit_user")? && c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM audit_user WHERE active=1 AND role='admin')", [], |r|r.get::<_,bool>(0)
+    ).map_err(err)?;
+    if parts.is_empty() && !has_profiles { return Err("В файле нет проектов и действующего администратора.".into()); }
+    let image = if has_profiles { Some(crate::exchange_database::Image::from_desktop(c)?) } else { None };
     Ok(Packet {
         format: "legacy".into(),
         id: id.clone(),
@@ -103,7 +108,7 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
         key: String::new(),
         parts,
         image_hash: None,
-        image: None,
+        image,
     })
 }
 pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
@@ -236,4 +241,39 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         return Err("Нет проектов для обмена.".into());
     }
     Ok(p)
+}
+
+#[cfg(test)]
+mod desktop_file_checks {
+    use super::*;
+
+    /// Manual acceptance input stays outside the repository and the release.
+    #[test]
+    #[ignore = "requires an operator-supplied desktop backup"]
+    fn compare_local_desktop_backup() {
+        let path = std::env::var("CYCLE_VERIFY_DESKTOP_DB").unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        let packet = read(&raw, "").unwrap();
+        let image = packet.image.unwrap();
+        let original = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut restored = Connection::open_in_memory().unwrap();
+        image.write_new(&mut restored).unwrap();
+        let mut names = original.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").unwrap();
+        for name in names.query_map([], |r|r.get::<_,String>(0)).unwrap() {
+            let name = name.unwrap();
+            assert!(name.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_'));
+            let columns = original.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid").unwrap()
+                .query_map([&name], |r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            let fields = columns.iter().map(|c|format!("\"{}\"",c.replace('"',"\"\""))).collect::<Vec<_>>().join(",");
+            let sql = format!("SELECT {fields} FROM \"{name}\" ORDER BY {fields}");
+            let contents = |db:&Connection| {
+                let mut query=db.prepare(&sql).unwrap();
+                let rows=query.query_map([], |r| (0..columns.len()).map(|i|r.get::<_,rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap();
+                rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            };
+            let before=contents(&original); let after=contents(&restored);
+            assert!(before==after,"Rows or values differ in {name}: {} vs {}",before.len(),after.len());
+        }
+        println!("Verified source columns and rows: projects={}, stages={}, profiles={}, events={}",image.project_count(),image.stage_count(),image.profile_count(),image.event_count());
+    }
 }

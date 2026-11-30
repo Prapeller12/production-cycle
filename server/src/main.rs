@@ -8,6 +8,7 @@ mod service;
 mod launcher;
 mod excel_import;
 mod vault;
+mod windows_key;
 #[path = "../../src-tauri/src/exchange_core.rs"]
 mod exchange_core;
 #[path = "../../src-tauri/src/exchange_file.rs"]

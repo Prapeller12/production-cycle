@@ -576,7 +576,7 @@ fn transfer(
         let mut report = vec![];
         let id = if is_new {
             // An assignment is an explicitly accepted, signed reference snapshot. Keep its original statuses.
-            if p.complete() || p.kind == "assignment" || p.kind == "receipt" {
+            if p.complete() || matches!(p.kind.as_str(), "assignment" | "receipt" | "legacy") {
                 snap = clean(part.current.clone());
             }
             let n = save_snapshot_tx(tx, &snap).map_err(err)?;
@@ -673,7 +673,11 @@ fn transfer(
                 } else {
                     &part.current
                 };
-                proposals = synthetic(part, old.as_ref(), current, &source)?;
+                if p.kind == "legacy" && is_new {
+                    report.push(json!({"state":"applied","field":"$create","reason":format!("Полный снимок: {} этапов",current.stages.len())}));
+                } else {
+                    proposals = synthetic(part, old.as_ref(), current, &source)?;
+                }
                 if p.kind == "legacy" {
                     proposals.retain(|s| s.change.field != "$delete");
                 }
@@ -916,9 +920,9 @@ pub fn exchange_bootstrap_preview(
         .image
         .as_ref()
         .ok_or("Для первого запуска нужен файл, созданный кнопкой «Скачать базу».")?;
-    Ok(
-        json!({"token":hash(&bytes(&p)?),"sender":p.exporter,"fingerprint":hash(&B64.decode(&p.key).map_err(err)?),"admins":image.admins()?,"profiles":image.profile_count(),"projects":image.project_count(),"events":image.event_count()}),
-    )
+    let desktop = p.kind == "legacy";
+    let fingerprint = if desktop { p.id.clone() } else { hash(&B64.decode(&p.key).map_err(err)?) };
+    Ok(json!({"token":hash(&bytes(&p)?),"sender":p.exporter,"desktop":desktop,"fingerprint":fingerprint,"admins":image.admins()?,"profiles":image.profile_count(),"projects":image.project_count(),"stages":image.stage_count(),"events":image.event_count()}))
 }
 fn seed(tx: &Transaction, p: &Packet, shared: bool, admin_id: i64, pin: &str) -> R<()> {
     empty_destination(tx)?;
@@ -1206,6 +1210,37 @@ mod exchange_tests {
     }
     fn sample() -> ProductionSnapshot {
         serde_json::from_value(json!({"project":{"name":"Образец","orderNo":"001","initiator":"Цех","executor":"Сборка","enterprise":"Площадка","start":"2026-12-01","deadline":"2026-12-31"},"stages":[{"uid":"S1","seq":1,"sort":1,"parentUid":null,"title":"Контроль","executor":"Цех","addressees":"ОТК","start":"2026-12-01","deadline":"2026-12-15","status":"new","comment":""}],"nextSeq":2})).unwrap()
+    }
+    #[test]
+    #[ignore = "writes synthetic input for browser acceptance"]
+    fn generate_browser_transfer_fixture() {
+        let dir = std::path::PathBuf::from(std::env::var("CYCLE_QA_FIXTURES").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = ProductionDb::memory().unwrap();
+        let admin = operator(&db, "Администратор стенда", "admin", None);
+        let reviewer = operator(&db, "Проверяющий стенда", "reviewer", Some(admin.id));
+        for (number, count) in [51usize, 34, 15].into_iter().enumerate() {
+            let mut snapshot = sample();
+            snapshot.project.name = format!("Стенд {}", number + 1);
+            snapshot.project.order_no = "167".into();
+            let template = snapshot.stages.remove(0);
+            for seq in 1..=count {
+                let mut stage = template.clone();
+                stage.uid = format!("S{seq}");
+                stage.seq = seq as _;
+                stage.sort = seq as _;
+                stage.parent_uid = (seq > 1).then(||"S1".to_owned());
+                stage.title = format!("Операция {seq}");
+                snapshot.stages.push(stage);
+            }
+            snapshot.next_seq = (count + 1) as _;
+            db.save_signed_snapshot(&snapshot, reviewer.id, PIN, "Исходный проект стенда", None).unwrap();
+        }
+        let mut output = Connection::open(dir.join("desktop.db")).unwrap();
+        crate::vault::copy(&db.conn.lock().unwrap(), &mut output).unwrap();
+        std::fs::write(dir.join("fingerprint.txt"),reviewer.key_fingerprint).unwrap();
+        let old = crate::vault::keyed(&dir.join("prior.db"),rusqlite::OpenFlags::default(),Some("Previous fixture 837492")).unwrap();
+        crate::production::initialize_schema(&old).unwrap();
     }
     fn outgoing(
         db: &ProductionDb,

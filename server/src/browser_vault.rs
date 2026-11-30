@@ -2,13 +2,14 @@ use super::{config, error, header, response, same_origin, App, Config};
 use std::{fs::File, io::Read, path::{Path,PathBuf}, sync::Mutex, time::{Duration,Instant}};
 use tiny_http::{Method,Request};
 use zeroize::Zeroizing;
+use rand_core::{OsRng, RngCore};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub(super) struct Host {
     pub(super) app:Option<App>,
     data:PathBuf,
     _lock:File,
     form_token: uuid::Uuid,
-    phrase_accepted: bool,
     failures:usize,
     since:Instant,
 }
@@ -18,21 +19,32 @@ impl Host {
         let lock=config::lock_data(&data)?;
         let data=data.canonicalize().map_err(|e|e.to_string())?;
         if !config::local_path(&data){return Err("Хранилище сервера должно быть на локальном диске.".into());}
-        Ok(Self{app:None,data,_lock:lock,form_token:uuid::Uuid::new_v4(),phrase_accepted:false,failures:0,since:Instant::now()})
+        let db = data.join("production-cycle.db");
+        let key = data.join("vault-key.dpapi");
+        crate::vault::check_browser_files(&db)?;
+        let mut host = Self { app: None, data, _lock: lock, form_token: uuid::Uuid::new_v4(),
+                              failures: 0, since: Instant::now() };
+        if key.try_exists().map_err(|e|e.to_string())? {
+            crate::vault::unlock_browser(&db, crate::windows_key::load(&key)?)?;
+        } else if db.try_exists().map_err(|e|e.to_string())? && !crate::vault::plaintext(&db) {
+            // A previous release encrypted this file with a phrase that only its owner knows.
+            return Ok(host);
+        } else {
+            let mut random = Zeroizing::new([0u8; 32]);
+            OsRng.try_fill_bytes(&mut *random).map_err(|e|e.to_string())?;
+            let secret = Zeroizing::new(STANDARD.encode(&random[..]));
+            crate::windows_key::save(&key, &secret)?;
+            crate::vault::unlock_browser(&db, secret)?;
+        }
+        host.app = Some(App::open(host.data.clone(), config)?);
+        Ok(host)
     }
-    fn is_new(&self)->Result<bool,String> {
-        let db=self.data.join("production-cycle.db");
-        let exists = |p: &Path| p.try_exists().map_err(|e| format!("Не удалось проверить каталог базы: {e}"));
-        Ok(!self.phrase_accepted && !exists(&db.with_extension("cipher-v1"))?
-            && (!exists(&db)? || crate::vault::plaintext(&db)))
-    }
-    fn unlock(&mut self,config:&Config,phrase:Zeroizing<String>,confirm:Option<Zeroizing<String>>)->Result<(),String>{
+    fn unlock(&mut self, config:&Config, phrase:Zeroizing<String>)->Result<(),String>{
         if self.app.is_some(){return Ok(());}
-        if self.is_new()?&&confirm.as_deref()!=Some(&*phrase){return Err("Повторите новую фразу хранилища, оба значения должны совпадать.".into());}
         let path=self.data.join("production-cycle.db");
-        if path.with_extension("cipher-v1").is_file() && (!path.is_file()||crate::vault::plaintext(&path)){return Err("Зашифрованная база исчезла или заменена. Восстановите проверенную копию.".into());}
-        crate::vault::unlock_browser(&path,phrase)?;
-        self.phrase_accepted=true;
+        crate::vault::check_browser_files(&path)?;
+        crate::vault::unlock_browser(&path,phrase.clone())?;
+        crate::windows_key::save(&self.data.join("vault-key.dpapi"), &phrase)?;
         self.app=Some(App::open(self.data.clone(),config)?);
         Ok(())
     }
@@ -46,20 +58,11 @@ fn escape_text(value: &str) -> String {
 
 fn show_page(request: Request, host: &Host, local: bool, status: u16, message: &str) {
     let body = if local_operator(&request, local) {
-        let creating = match host.is_new() {
-            Ok(creating) => creating,
-            Err(e) => { error(request, 500, &e); return; }
-        };
-        let (label, action, autocomplete, confirmation) = if creating {
-            ("Новая фраза хранилища", "Создать хранилище", "new-password",
-             r#"<label>Повторите фразу<input id="confirm" name="confirm" type="password" required maxlength="1024" autocomplete="new-password"></label>"#)
-        } else {
-            ("Фраза хранилища", "Открыть хранилище", "current-password", "")
-        };
-        let hint = if creating {"Задайте фразу длиной от 12 символов и повторите её."} else {"Введите прежнюю фразу этой базы."};
+        let (label, action, autocomplete) = ("Прежняя фраза хранилища", "Подключить существующую базу", "current-password");
+        let hint = "Эту базу зашифровала прежняя версия. Введите её фразу один раз. При следующих запусках Windows откроет хранилище автоматически.";
         let message = escape_text(message);
         let token = host.form_token;
-        format!(r#"<form method="post" action="/vault/open" accept-charset="UTF-8"><p>{hint}</p><input type="hidden" name="token" value="{token}"><label>{label}<input id="phrase" name="phrase" type="password" required maxlength="1024" autocomplete="{autocomplete}" autofocus></label>{confirmation}<output role="alert">{message}</output><button type="submit">{action}</button></form>"#)
+        format!(r#"<form method="post" action="/vault/open" accept-charset="UTF-8"><p>{hint}</p><input type="hidden" name="token" value="{token}"><label>{label}<input id="phrase" name="phrase" type="password" required maxlength="1024" autocomplete="{autocomplete}" autofocus></label><output role="alert">{message}</output><button type="submit">{action}</button></form>"#)
     } else {
         r#"<p>Администратору необходимо открыть хранилище на сервере по локальному адресу. После этого обновите страницу.</p><a id="reload" href="/">Обновить</a>"#.to_owned()
     };
@@ -78,7 +81,7 @@ fn workspace(request: Request) {
 }
 
 #[derive(serde::Deserialize)]
-struct Unlock { phrase: String, confirm: Option<String> }
+struct Unlock { phrase: String }
 
 pub(super) fn handle(mut request: Request, host: &Mutex<Host>, config: &Config, local: bool, form: bool) {
     if form && request.method() == &Method::Get { workspace(request); return; }
@@ -96,12 +99,10 @@ pub(super) fn handle(mut request: Request, host: &Mutex<Host>, config: &Config, 
     let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,500,"Сервер занят.");return}};
     let input = if form {
         let mut phrase = None;
-        let mut confirm = None;
         let mut valid_token = false;
         for (name, value) in url::form_urlencoded::parse(&data) {
             match name.as_ref() {
                 "phrase" => phrase = Some(Zeroizing::new(value.into_owned())),
-                "confirm" => confirm = Some(Zeroizing::new(value.into_owned())),
                 "token" => valid_token = uuid::Uuid::parse_str(&value).ok() == Some(state.form_token),
                 _ => {}
             }
@@ -110,14 +111,14 @@ pub(super) fn handle(mut request: Request, host: &Mutex<Host>, config: &Config, 
             show_page(request, &state, local, 403, "Форма устарела. Введите фразу в открывшейся форме.");
             return;
         }
-        (phrase.unwrap_or_default(), confirm)
+        phrase.unwrap_or_default()
     } else {
         let input: Unlock = match serde_json::from_slice(&data){Ok(v)=>v,Err(_)=>{error(request,400,"Ошибка формата запроса.");return}};
-        (Zeroizing::new(input.phrase), input.confirm.map(Zeroizing::new))
+        Zeroizing::new(input.phrase)
     };
     if state.since.elapsed()>=Duration::from_secs(60){state.failures=0;state.since=Instant::now();}
     let result = if state.failures >= 5 { Err((429, "Повторите ввод через минуту.".to_owned())) }
-        else { state.unlock(config,input.0,input.1).map_err(|message| { state.failures+=1; (400,message) }) };
+        else { state.unlock(config,input).map_err(|message| { state.failures+=1; (400,message) }) };
     match result {
         Ok(()) if form => workspace(request),
         Ok(()) => { let _=request.respond(response(br#"{"ok":true}"#.to_vec(),200,"application/json")); }

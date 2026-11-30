@@ -70,7 +70,12 @@ def prepare():
          '--platform','win_amd64','--python-version','3.12','--implementation','cp',
          '--target',CD/'python/Lib/site-packages','selenium==4.27.1','cffi>=1.14')
     release, = (Path(os.environ['RUNNER_TEMP'])/'verified-browser').rglob('*.zip')
-    assert hashlib.sha256(release.read_bytes()).hexdigest() == RELEASE_SHA
+    if os.environ.get('CYCLE_QA_CURRENT'):
+        with ZipFile(release) as pack:
+            assert ('Browser source '+os.environ['GITHUB_SHA']) in pack.read('BUILD.txt').decode()
+        (CD/'current-release.sha256').write_text(hashlib.sha256(release.read_bytes()).hexdigest())
+    else:
+        assert hashlib.sha256(release.read_bytes()).hexdigest() == RELEASE_SHA
     shutil.copyfile(release,CD/'release.zip')
     shutil.copytree(REPO/'scripts/browser/auto-start',CD/'scripts/browser/auto-start')
     for name in ('auto-start.py','vault-startup.py'):

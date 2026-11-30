@@ -4,7 +4,8 @@ const {layout,screens}=require('./layout.cjs');
 const tls=require('./https-utils.cjs');
 const [stage,temp,proof,selectedBrowser]=process.argv.slice(2), sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const source=path.join(temp,'roundtrip.pcdb'),filePass='QAFileTransfer729418',adminPin='729418',reviewPin='682073';
-const fingerprint=fs.readFileSync(path.join(temp,'reviewer-fingerprint.txt'),'utf8');
+const transferFixture=process.env.CYCLE_QA_FIXTURES;
+const fingerprint=transferFixture ? null : fs.readFileSync(path.join(temp,'reviewer-fingerprint.txt'),'utf8');
 async function freePort(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 async function until(f,msg){const end=Date.now()+60000;while(Date.now()<end){if(await f())return;await sleep(120)}throw Error(msg)}
 async function fill(page,selector,value){
@@ -32,6 +33,10 @@ const call=(page,name,args={})=>page.evaluate((n,a)=>window.ProductionServer.inv
 async function run(name,binary,puppeteer){
   const root=path.join(temp,'work-'+name),port=await freePort(),url='https://127.0.0.1:'+port;
   fs.cpSync(stage,root,{recursive:true});const settings=path.join(root,'config/server.json'),conf=JSON.parse(fs.readFileSync(settings,'utf8'));conf.listen='127.0.0.1:'+port;conf.publicUrl=url;conf.tls=true;fs.writeFileSync(settings,JSON.stringify(conf));
+  if(transferFixture && name==='chrome'){
+    fs.mkdirSync(path.join(root,'server-data'),{recursive:true});
+    fs.copyFileSync(path.join(transferFixture,'prior.db'),path.join(root,'server-data/production-cycle.db'));
+  }
   const trust=tls.prepare(root);
   const exe=path.join(root,'production-cycle-server.exe'),host=spawn(exe,['--root',root,'--serve'],{stdio:['ignore','pipe','pipe']});
   let startup='';host.stdout.on('data',s=>startup+=s);host.stderr.on('data',s=>startup+=s);
@@ -59,6 +64,12 @@ async function run(name,binary,puppeteer){
         errors.push(response.status()+' '+resource.pathname);
       }
     });
+    if(transferFixture){
+      step='desktop database and responsive catalogue';
+      await require('./desktop-transfer.cjs').verifyTransfer({page,name,url,temp,root,proof,fill,click,call});
+      assert.deepEqual(errors,[]);
+      return;
+    }
     step='vault creation';
     await page.goto(url);await page.waitForSelector('#phrase');
     const phrase='Проверка базы 731947+&=';

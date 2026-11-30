@@ -1,0 +1,90 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+
+async function verifyTransfer({page, name, url, temp, root, proof, fill, click, call}) {
+  const fixtures=process.env.CYCLE_QA_FIXTURES;
+  await page.goto(url);
+  if (name==='chrome') {
+    await fill(page,'#phrase','Incorrect fixture phrase');
+    await Promise.all([page.waitForNavigation(),click(page,'form button')]);
+    await page.waitForSelector('output[role=alert]');
+    assert.equal(fs.existsSync(path.join(root,'server-data/vault-key.dpapi')),false);
+    await fill(page,'#phrase','Previous fixture 837492');
+    await Promise.all([page.waitForNavigation(),click(page,'form button')]);
+  }
+  await page.waitForSelector('#xdbFirstImport',{visible:true});
+  await page.reload();
+  await page.waitForSelector('#xdbFirstImport',{visible:true});
+  assert.equal(await page.$('#phrase'),null);
+  assert.ok(fs.statSync(path.join(root,'server-data/vault-key.dpapi')).size>32);
+  await click(page,'#xdbFirstImport');
+  await (await page.$('#xdbFile')).uploadFile(path.join(fixtures,'desktop.db'));
+  await click(page,'#xdbInspect');
+  await page.waitForSelector('[data-admin]');
+  assert.match(await page.$eval('#xdbMapping',e=>e.textContent),/Профилей: 2 · Проектов: 3 · Этапов: 100/);
+  await click(page,'[data-trust]');
+  await fill(page,'#xdbPin','000000');
+  await click(page,'#xdbGo');
+  await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Неверный PIN'));
+  assert.equal((await call(page,'audit_list_users')).length,0);
+  await fill(page,'#xdbPin','837492');
+  await click(page,'#xdbGo');
+  await page.waitForSelector('#networkLoginModal.open');
+  const users=await call(page,'audit_list_users');
+  assert.equal(users.length,2);
+  const reviewer=users.find(u=>u.role==='reviewer');
+  assert.equal(reviewer.keyFingerprint,fs.readFileSync(path.join(fixtures,'fingerprint.txt'),'utf8'));
+  await fill(page,'#networkLoginUser',String(reviewer.id));
+  await fill(page,'#networkLoginPin','837492');
+  await click(page,'#networkLoginBtn');
+  await page.waitForSelector('#personalPinBtn',{visible:true});
+  const projects=await call(page,'production_list_projects');
+  assert.deepEqual(projects.map(p=>p.stageCount).sort((a,b)=>a-b),[15,34,51]);
+  for(const project of projects){
+    const snapshot=await call(page,'production_load_snapshot_by_id',{projectId:project.projectId});
+    assert.equal(snapshot.stages.length,project.stageCount);
+    assert.equal(snapshot.stages.filter(s=>s.parentUid==='S1').length,project.stageCount-1);
+  }
+  const snapshot=await call(page,'production_load_snapshot_by_id',{projectId:projects[0].projectId});
+  snapshot.stages[0].comment='Проверка сохранения подписи';
+  await call(page,'audit_save_snapshot',{snapshot,userId:reviewer.id,pin:'837492',comment:'Проверка переноса',evidence:null});
+  const events=await call(page,'audit_list_events',{projectId:projects[0].projectId});
+  assert.ok(events.some(e=>e.keyFingerprint===reviewer.keyFingerprint));
+  await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
+  await click(page,'#loadJsonBtn');
+  await page.waitForSelector('#projectsModal.open .project-list-row');
+  const widths=[1600,1366,1024,800,390];
+  for (const width of widths) {
+    await page.setViewport({width,height:800,deviceScaleFactor:1});
+    await page.waitForFunction(w=>innerWidth===w,{},width);
+    const state=await page.evaluate(()=>{
+      const rows=[...document.querySelectorAll('#projectsList .project-list-row')];
+      const head=document.querySelector('#projectsList .project-list-head');
+      const x=e=>Math.round(e.getBoundingClientRect().left);
+      const dialog=document.querySelector('#projectsModal .modal').getBoundingClientRect();
+      const within=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.x>=dialog.left-1&&r.right<=dialog.right+1};
+      return {header:head.getBoundingClientRect().height>0,columns:[...head.children].map(x),
+        rows:rows.map(r=>[...r.children].map(x)),controls:rows.every(r=>[...r.querySelectorAll('button')].every(within)),
+        label:getComputedStyle(rows[0].querySelector('[data-label]'),'::before').content,
+        dialogFits:dialog.left>=-1 && dialog.right<=document.documentElement.clientWidth+1};
+    });
+    assert.equal(state.rows.length,3);
+    assert.ok(state.dialogFits && state.controls, name+' overflow at '+width+' '+JSON.stringify(state));
+    if(width>960){
+      assert.ok(state.header);
+      assert.equal(new Set(state.columns).size,6);
+      for(const row of state.rows)row.forEach((v,i)=>assert.ok(Math.abs(v-state.columns[i])<=2,name+' header misalignment '+width+' '+JSON.stringify(state)));
+    }else{
+      assert.equal(state.header,false);
+      assert.ok(!['none','normal','""'].includes(state.label));
+      assert.equal(new Set(state.rows[0]).size,width<=540?1:2);
+    }
+    await page.screenshot({path:path.join(proof,name+'-'+width+'.png')});
+  }
+  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],signed:true,legacyTransition:name==='chrome'};
+  fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
+  console.log('BROWSER PASS '+JSON.stringify(result));
+}
+module.exports={verifyTransfer};

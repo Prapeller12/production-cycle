@@ -104,6 +104,43 @@ fn names(list: &[String]) -> String {
 }
 
 impl Table {
+    fn read(c: &Connection, name: &'static str) -> R<Self> {
+        let columns = columns(c, name)?;
+        // Integer or composite primary keys provide a stable order across copies.
+        let mut pk = c
+            .prepare("SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk")
+            .map_err(err)?;
+        let order = pk
+            .query_map([name], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
+        let order = if order.is_empty() {
+            "name".to_owned()
+        } else {
+            names(&order)
+        };
+        let sql = format!("SELECT {} FROM {name} ORDER BY {order}", names(&columns));
+        let mut select = c.prepare(&sql).map_err(err)?;
+        let mut cursor = select.query([]).map_err(err)?;
+        let mut rows = Vec::new();
+        while let Some(row) = cursor.next().map_err(err)? {
+            let mut values = Vec::with_capacity(columns.len());
+            for i in 0..columns.len() {
+                values.push(match row.get_ref(i).map_err(err)? {
+                    ValueRef::Null => Cell::Null,
+                    ValueRef::Integer(n) => Cell::Integer(n),
+                    ValueRef::Text(v) => {
+                        Cell::Text(std::str::from_utf8(v).map_err(err)?.to_owned())
+                    }
+                    _ => return Err(format!("Неизвестный тип данных в {name}.")),
+                });
+            }
+            rows.push(values);
+        }
+        Ok(Self { name, columns, rows })
+    }
+
     fn col(&self, name: &str) -> R<usize> {
         self.columns
             .iter()
@@ -117,6 +154,9 @@ impl Table {
                 self.name
             ));
         }
+        self.insert_rows(c)
+    }
+    fn insert_rows(&self, c: &Connection) -> R<()> {
         let marks = vec!["?"; self.columns.len()].join(",");
         let mut ins = c
             .prepare(&format!(
@@ -134,52 +174,55 @@ impl Table {
 #[derive(Clone, Debug)]
 pub struct Image {
     tables: Vec<Table>,
+    desktop_preferences: Option<Table>,
 }
 impl Image {
     pub fn read(c: &Connection) -> R<Self> {
         let mut tables = Vec::new();
         for &name in TABLES {
-            let columns = columns(c, name)?;
-            // Integer or composite primary keys provide a stable order across copies.
-            let mut pk = c
-                .prepare("SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk")
-                .map_err(err)?;
-            let order = pk
-                .query_map([name], |r| r.get::<_, String>(0))
-                .map_err(err)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(err)?;
-            let order = if order.is_empty() {
-                "name".to_owned()
-            } else {
-                names(&order)
-            };
-            let sql = format!("SELECT {} FROM {name} ORDER BY {order}", names(&columns));
-            let mut select = c.prepare(&sql).map_err(err)?;
-            let mut cursor = select.query([]).map_err(err)?;
-            let mut rows = Vec::new();
-            while let Some(row) = cursor.next().map_err(err)? {
-                let mut values = Vec::with_capacity(columns.len());
-                for i in 0..columns.len() {
-                    values.push(match row.get_ref(i).map_err(err)? {
-                        ValueRef::Null => Cell::Null,
-                        ValueRef::Integer(n) => Cell::Integer(n),
-                        ValueRef::Text(v) => {
-                            Cell::Text(std::str::from_utf8(v).map_err(err)?.to_owned())
-                        }
-                        _ => return Err(format!("Неизвестный тип данных в {name}.")),
-                    });
-                }
-                rows.push(values);
-            }
-            tables.push(Table {
-                name,
-                columns,
-                rows,
-            });
+            tables.push(Table::read(c, name)?);
         }
-        Ok(Self { tables })
+        Ok(Self { tables, desktop_preferences: None })
     }
+    /// Copy values into the application's own schema. Never install SQL, triggers or views from an upload.
+    pub fn from_desktop(source: &Connection) -> R<Self> {
+        fn present(c: &Connection, name: &str) -> R<bool> {
+            c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?)", [name], |r|r.get(0)).map_err(err)
+        }
+        let mut clean = Connection::open_in_memory().map_err(err)?;
+        initialize_schema(&clean).map_err(err)?;
+        let tx = clean.transaction().map_err(err)?;
+        tx.execute_batch("PRAGMA defer_foreign_keys=ON").map_err(err)?;
+        for &name in TABLES {
+            if !present(source, name)? {
+                if matches!(name, "production_stage" | "production_cycle" | "audit_user" | "audit_event") {
+                    return Err(format!("В исходной базе отсутствует {name}."));
+                }
+                continue;
+            }
+            let table = Table::read(source, name)?;
+            let target = columns(&tx, name)?;
+            if table.columns.iter().any(|c| !target.contains(c)) {
+                return Err(format!("Структура {name} новее поддерживаемой. Перенос остановлен."));
+            }
+            if matches!(name, "exchange_store" | "exchange_project" | "sqlite_sequence") {
+                tx.execute(&format!("DELETE FROM {name}"), []).map_err(err)?;
+            }
+            table.insert_rows(&tx)?;
+        }
+        tx.commit().map_err(err)?;
+        let mut image = Self::read(&clean)?;
+        if present(source, "browser_user_preferences")? {
+            let prefs = Table::read(source, "browser_user_preferences")?;
+            if prefs.columns != ["key_fingerprint","onboarding_seen_at"] {
+                return Err("Неизвестная структура настроек профиля.".into());
+            }
+            image.desktop_preferences = Some(prefs);
+        }
+        image.check_profiles(None)?;
+        Ok(image)
+    }
+    pub fn stage_count(&self) -> usize { self.table("production_stage").rows.len() }
     pub fn digest(&self) -> R<String> {
         let mut sum = Sha256::new();
         sum.update(b"ProductionCycle.WholeDatabase.v1");
@@ -225,6 +268,10 @@ impl Image {
             }
             t.insert(c)?;
         }
+        if let Some(prefs) = &self.desktop_preferences {
+            c.execute_batch("CREATE TABLE IF NOT EXISTS browser_user_preferences(key_fingerprint TEXT PRIMARY KEY, onboarding_seen_at TEXT NOT NULL)").map_err(err)?;
+            prefs.insert(c)?;
+        }
         if c.prepare("PRAGMA foreign_key_check")
             .map_err(err)?
             .exists([])
@@ -241,6 +288,9 @@ impl Image {
         tx.commit().map_err(err)
     }
     pub fn validate_profiles(&self, sender_key: &str, sender_name: &str) -> R<()> {
+        self.check_profiles(Some((sender_key, sender_name)))
+    }
+    fn check_profiles(&self, sender: Option<(&str, &str)>) -> R<()> {
         let users = self.table("audit_user");
         let name = users.col("display_name")?;
         let public = users.col("public_key")?;
@@ -255,7 +305,7 @@ impl Image {
         ];
         let mut active_count = 0;
         let mut admins = 0;
-        let mut sender_is_active = false;
+        let mut sender_is_active = sender.is_none();
         for row in &users.rows {
             let key = row[public].text()?;
             let raw = B64.decode(key).map_err(err)?;
@@ -273,7 +323,7 @@ impl Image {
                     return Err("Недопустимое состояние профиля в файле.".into());
                 }
                 admins += i64::from(role == "admin");
-                sender_is_active |= key == sender_key && row[name].text()? == sender_name;
+                sender_is_active |= sender == Some((key, row[name].text()?));
                 for (column, size) in wrap {
                     if B64.decode(row[column].text()?).map_err(err)?.len() != size {
                         return Err("Повреждён защищённый ключ профиля.".into());

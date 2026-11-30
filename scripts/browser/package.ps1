@@ -15,6 +15,8 @@ foreach($name in 'Common.ps1','Configure-Server.ps1','Install-Service.ps1','Remo
 }
 [IO.File]::WriteAllText("$Stage/КАК ЗАПУСТИТЬ.txt",[IO.File]::ReadAllText((Resolve-Path docs/browser-start.txt)),$utf8WithBom)
 [IO.File]::WriteAllText("$Stage/OFFLINE.cmd", "@echo off`r`nstart `"`" `"%~dp0production-cycle-server.exe`" --offline-workstation`r`n",[Text.Encoding]::ASCII)
+Copy-Item 'scripts/browser/auto-start/START-SERVER.cmd' "$Stage/START-SERVER.cmd"
+[IO.File]::WriteAllText("$Stage/Start-ProductionCycle.ps1",[IO.File]::ReadAllText((Resolve-Path 'scripts/browser/auto-start/Start-ProductionCycle.ps1')),$utf8WithBom)
 Copy-Item 'scripts/browser/CONFIGURE-SERVER.cmd' "$Stage/CONFIGURE-SERVER.cmd"
 $source=$env:GITHUB_SHA
 if($env:GITHUB_EVENT_NAME -eq 'pull_request'){

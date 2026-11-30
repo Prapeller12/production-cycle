@@ -1,0 +1,112 @@
+name: Desktop database migration and responsive browser release
+on:
+  push:
+    branches: [browser/compatible-db-start]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
+      - name: Build the host and generate a synthetic desktop database
+        shell: pwsh
+        run: |
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          cargo test --release --locked --manifest-path server/Cargo.toml
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cargo test --release --locked --manifest-path server/Cargo.toml generate_browser_transfer_fixture -- --ignored
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cargo build --release --locked --manifest-path server/Cargo.toml
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/stage" -Archive "$env:RUNNER_TEMP/release/ProductionCycle_Browser_Windows_x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+          retention-days: 3
+  browser:
+    runs-on: windows-2022
+    needs: package
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [edge, chrome, firefox, yandex]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Test migration and layout in the branded browser
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP/release/*.zip" "$env:RUNNER_TEMP/kit"
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          mkdir dist/browser-evidence
+          npm ci --no-audit --no-fund
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
+          node tests/browser-parity/accept.cjs "$env:RUNNER_TEMP/kit" "$env:RUNNER_TEMP" dist/browser-evidence ${{ matrix.engine }}
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-${{ matrix.engine }}-receipt
+          path: dist/browser-evidence/
+  server2019:
+    needs: package
+    env:
+      CYCLE_QA_CURRENT: 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/verified-browser
+      - name: Prepare disposable virtual hardware
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage dosfstools mtools wimtools tesseract-ocr
+          if [ -c /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          work=$(python -c "import shutil; print(max(['/mnt', '/var/tmp'], key=lambda p: shutil.disk_usage(p).free))")/cycle-2019-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}
+          sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 700 "$work"
+          echo "CYCLE_VM_WORK=$work" >> "$GITHUB_ENV"
+          df -h "$work"
+      - name: Stage official Microsoft media, test browser and original release
+        run: python3 -u tests/browser-parity/windows2019/host.py prepare
+      - name: Power on Server 2019 and collect results from inside Windows
+        run: python3 -u tests/browser-parity/windows2019/host.py boot
+      - name: Preserve the guest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Server-2019-test-report
+          path: ${{ runner.temp }}/windows2019-proof/
+          if-no-files-found: ignore

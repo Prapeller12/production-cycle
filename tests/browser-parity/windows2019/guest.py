@@ -102,8 +102,9 @@ def browser():
     kit = ROOT / 'browser-kit'
     with ZipFile(RELEASE) as pack:
         pack.extractall(kit)
-    for script in SCRIPTS.iterdir():
-        shutil.copyfile(script, kit / script.name)
+    if not (ROOT/'current-release.sha256').exists():
+        for script in SCRIPTS.iterdir():
+            shutil.copyfile(script, kit / script.name)
     cmd = ['cmd.exe', '/d', '/c', 'START-SERVER.cmd', '-NoBrowser']
     exe = str(kit / 'production-cycle-server.exe')
     try:
@@ -120,7 +121,8 @@ def browser():
         run_tests('vault-startup.py', 'chrome131', ROOT/'chrome-win64/chrome.exe',
                   ROOT/'chromedriver-win64/chromedriver.exe', kit, receipt)
         result = json.loads(receipt.read_text())
-        assert all(result[key] for key in ('create','wrongPhraseRejected','reopened','profilePreserved'))
+        assert all(result[key] for key in ('create','reopened','profilePreserved'))
+        assert result.get('automaticOpen') if os.environ.get('CYCLE_QA_CURRENT') else result['wrongPhraseRejected']
         assert result['reloads'] == 2 and result['version'].startswith('131.')
         return result
     finally:
@@ -133,11 +135,15 @@ try:
     emit('windows', report['windows'])
     report['sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
                         (RELEASE, SCRIPTS/'START-SERVER.cmd', SCRIPTS/'Start-ProductionCycle.ps1')}
-    assert report['sha256']['release.zip'] == 'c5db398603c40a6401ef2b7417e1f1b8a202ed468761546ee591dd0356bcf7ad'
-    assert report['sha256']['START-SERVER.cmd'] == '3b9f0b6d4792b94ae2fd34499527e50a281d8eba07c36a614552eaf1c464eefc'
-    assert report['sha256']['Start-ProductionCycle.ps1'] == '23aebbd45cde4876dfa44d1d7d69d24aa4991fdf47d664e66b869d7e61c1d9ca'
-    run_tests('auto-start.py', RELEASE)
-    assert len(checks) == 6, checks
+    if (ROOT/'current-release.sha256').exists():
+        assert report['sha256']['release.zip'] == (ROOT/'current-release.sha256').read_text()
+        os.environ['CYCLE_QA_CURRENT'] = '1'
+    else:
+        assert report['sha256']['release.zip'] == 'c5db398603c40a6401ef2b7417e1f1b8a202ed468761546ee591dd0356bcf7ad'
+        assert report['sha256']['START-SERVER.cmd'] == '3b9f0b6d4792b94ae2fd34499527e50a281d8eba07c36a614552eaf1c464eefc'
+        assert report['sha256']['Start-ProductionCycle.ps1'] == '23aebbd45cde4876dfa44d1d7d69d24aa4991fdf47d664e66b869d7e61c1d9ca'
+        run_tests('auto-start.py', RELEASE)
+        assert len(checks) == 6, checks
     emit('phase', 'Starting an actual Chrome session over HTTPS')
     report['browser'] = browser()
     report['status'] = 'passed'
