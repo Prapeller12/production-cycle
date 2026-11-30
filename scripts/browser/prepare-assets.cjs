@@ -12,6 +12,12 @@ function prepareAssets(frontend) {
   html = html.replace(/<link rel="stylesheet" href="([^"]+)">/g, (_, file) => {
     const source = read(file).replace(/url\((['"]?)([^)'"]+)\1\)/g, (whole, quote, target) => {
       if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(target)) return whole;
+      const asset = path.resolve(frontend, path.dirname(file), target);
+      if (path.extname(asset) === '.woff2') {
+        // Local fonts are small. Bundling them avoids a second burst of TLS connections on first paint.
+        const data = fs.readFileSync(asset).toString('base64');
+        return 'url("data:font/woff2;base64,' + data + '")';
+      }
       return 'url("' + new URL(target, 'https://local.invalid/' + file).pathname + '")';
     });
     styles.push(source);

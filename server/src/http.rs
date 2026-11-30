@@ -181,7 +181,7 @@ fn header(request:&Request,name:&str)->Option<String>{request.headers().iter().f
 fn token(request:&Request,cookie_name:&str)->String{header(request,"Cookie").unwrap_or_default().split(';').find_map(|v|{let (k,v)=v.trim().split_once('=')?;if k==cookie_name{Some(v.to_string())}else{None}}).unwrap_or_default()}
 fn response(body:Vec<u8>,status:u16,mime:&str)->Response<std::io::Cursor<Vec<u8>>>{
     let mut r=Response::from_data(body).with_status_code(StatusCode(status)).with_chunked_threshold(usize::MAX);
-    for (key,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","same-origin"),("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")] {
+    for (key,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","same-origin"),("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")] {
         if let Ok(h)=Header::from_bytes(key,value){r.add_header(h);}
     }r
 }

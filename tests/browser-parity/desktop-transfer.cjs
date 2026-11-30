@@ -5,7 +5,7 @@ const path=require('node:path');
 
 async function verifyTransfer({page, name, url, temp, root, proof, fill, click, call}) {
   const fixtures=process.env.CYCLE_QA_FIXTURES;
-  await page.goto(url);
+  await page.goto(url,{waitUntil:'domcontentloaded'});
   if (name==='chrome') {
     await fill(page,'#phrase','Incorrect fixture phrase');
     await Promise.all([page.waitForNavigation(),click(page,'form button')]);
@@ -15,7 +15,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
     await Promise.all([page.waitForNavigation(),click(page,'form button')]);
   }
   await page.waitForSelector('#xdbFirstImport',{visible:true});
-  await page.reload();
+  await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForSelector('#xdbFirstImport',{visible:true});
   assert.equal(await page.$('#phrase'),null);
   assert.ok(fs.statSync(path.join(root,'server-data/vault-key.dpapi')).size>32);
@@ -56,6 +56,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
   await click(page,'#loadJsonBtn');
   await page.waitForSelector('#projectsModal.open .project-list-row');
+  await page.waitForFunction(()=>[...document.fonts].some(face=>face.family.includes('Golos Text') && face.status==='loaded'));
   const widths=[1600,1366,1024,800,390];
   for (const width of widths) {
     await page.setViewport({width,height:800,deviceScaleFactor:1});

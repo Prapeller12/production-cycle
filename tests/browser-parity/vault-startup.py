@@ -36,11 +36,13 @@ browser=None
 try:
     if family.startswith('chrome'):
         options=webdriver.ChromeOptions()
+        options.page_load_strategy="eager"
         options.binary_location=binary
         options.add_argument('--headless=new')
         browser=webdriver.Chrome(service=ChromeService(driver),options=options)
     else:
         options=webdriver.FirefoxOptions()
+        options.page_load_strategy="eager"
         options.binary_location=binary
         options.add_argument('-headless')
         browser=webdriver.Firefox(service=FirefoxService(driver),options=options)
