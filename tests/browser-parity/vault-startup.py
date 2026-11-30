@@ -44,6 +44,7 @@ try:
         options.binary_location=binary
         options.add_argument('-headless')
         browser=webdriver.Firefox(service=FirefoxService(driver),options=options)
+    print('BROWSER: WebDriver opened a browser session', flush=True)
     version=browser.capabilities['browserVersion']
     assert version.startswith('131.' if family=='chrome131' else '140.'), version
     wait=WebDriverWait(browser,25)
@@ -61,11 +62,13 @@ try:
     for _ in range(2):
         browser.refresh()
         field('#xdbFirstImport')
+    print('BROWSER: vault created and survived two page reloads', flush=True)
     field('#newAuditUserName').send_keys('Оператор стенда')
     field('#newAuditUserPin').send_keys('794125')
     field('#newAuditUserPinConfirm').send_keys('794125')
     field('#createAuditUserBtn').click()
     field('#auditUserError .notice.ok')
+    print('BROWSER: profile created before restarting the EXE', flush=True)
     stop(host)
     host=start()
     browser.get(url)
@@ -77,6 +80,7 @@ try:
     assert 'Оператор стенда' in field('#networkLoginUser').text
     field('#networkLoginPin').send_keys('794125',Keys.ENTER)
     field('#personalPinBtn')
+    print('BROWSER: the original profile opened after restarting the EXE', flush=True)
     result=dict(browser=family,version=version,create=True,reloads=2,wrongPhraseRejected=True,reopened=True,profilePreserved=True)
     Path(report).write_text(json.dumps(result),encoding='utf8')
     print('STARTUP PASS',json.dumps(result))

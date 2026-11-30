@@ -119,6 +119,7 @@ def boot():
     lock=threading.Lock()
     done=threading.Event()
     receipt={}
+    last_event=[None]
 
     def receive(data):
         entry=json.loads(data)
@@ -128,6 +129,7 @@ def boot():
             line=json.dumps(entry,ensure_ascii=False)
             if line in seen: return
             seen.add(line)
+            last_event[0]=time.monotonic()
             print('WINDOWS',line,flush=True)
             with (PROOF/'events.jsonl').open('a',encoding='utf-8') as output:
                 output.write(line+'\n')
@@ -188,6 +190,9 @@ def boot():
                     elif raw.strip():
                         print('Guest serial:',raw[:110],flush=True)
                 if done.is_set(): break
+                if last_event[0] is not None and time.monotonic()-last_event[0]>11*60:
+                    display_status()
+                    raise RuntimeError('The guest stopped reporting progress for eleven minutes')
                 if qemu.poll() is not None:
                     raise RuntimeError(f'Guest stopped before completing the tests (QEMU {qemu.returncode})')
                 if elapsed>=next_status:

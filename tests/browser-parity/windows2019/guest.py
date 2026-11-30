@@ -7,6 +7,8 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 import winreg
 from datetime import datetime, timezone
@@ -41,26 +43,44 @@ def emit(event, value):
 
 
 def execute(args, cwd=ROOT, timeout=90):
-    result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=timeout)
+    # A detached server may inherit the launcher's output handle on Windows.
+    with tempfile.TemporaryFile() as capture:
+        result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=capture,
+                                stderr=subprocess.STDOUT, timeout=timeout)
+        capture.seek(0)
+        output = capture.read().decode('utf-8', errors='replace').strip()
     if result.returncode:
-        raise RuntimeError(f'{Path(args[0]).name} returned {result.returncode}: {result.stdout[-2500:]}')
-    return result.stdout.strip()
+        raise RuntimeError(f'{Path(args[0]).name} returned {result.returncode}: {output[-2500:]}')
+    return output
 
 
 def run_tests(script, *args):
-    proc = subprocess.Popen([sys.executable, '-X', 'utf8', '-u', str(TESTS / script), *map(str, args)],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
-    tail = []
-    for line in proc.stdout:
-        line = line.strip()
-        tail.append(line)
-        tail = tail[-12:]
-        if line.startswith('PASS:'):
-            checks.append(line.removeprefix('PASS: ').strip())
-            emit('check', checks[-1])
-    if proc.wait():
-        raise RuntimeError(f'{script}: ' + '\n'.join(tail)[-3500:])
+    args = [sys.executable, '-X', 'utf8', '-u', str(TESTS / script), *map(str, args)]
+    with tempfile.TemporaryDirectory() as temp:
+        log = Path(temp) / 'output.txt'
+        with log.open('wb') as writer, log.open('rb') as reader:
+            proc = subprocess.Popen(args, stdout=writer, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            deadline = time.monotonic() + (540 if script == 'auto-start.py' else 300)
+            tail = []
+            while True:
+                finished = proc.poll() is not None
+                for raw in reader:
+                    line = raw.decode('utf-8', errors='replace').strip()
+                    tail = (tail + [line])[-12:]
+                    if line.startswith('PASS:'):
+                        checks.append(line.removeprefix('PASS: ').strip())
+                        emit('check', checks[-1])
+                    elif line.startswith('BROWSER:'):
+                        emit('phase', line)
+                if finished:
+                    break
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    proc.wait(timeout=10)
+                    raise TimeoutError(f'{script} exceeded the limit; recent output: {tail}')
+                time.sleep(.25)
+        if proc.returncode:
+            raise RuntimeError(f'{script}: ' + '\n'.join(tail)[-3500:])
 
 
 def power(command):
@@ -89,9 +109,11 @@ def browser():
     try:
         # The real virtual NIC is selected by the launcher with a single adapter.
         execute(cmd, cwd=kit)
+        emit('phase', 'The separate HTTPS browser fixture started')
         cfg = json.loads((kit / 'config/server.json').read_text(encoding='utf-8-sig'))
         assert cfg['tls'] and cfg['listen'].endswith(':8443'), cfg['listen']
         execute(['certutil.exe', '-f', '-addstore', 'Root', str(kit / 'server.cer')])
+        emit('phase', 'The fixture certificate is trusted in the guest')
         execute([exe, '--stop'], cwd=kit)
         os.environ['CYCLE_VAULT_TEST_URL'] = 'https://localhost:8443/'
         receipt = ROOT / 'browser-result.json'
