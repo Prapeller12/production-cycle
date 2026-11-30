@@ -93,7 +93,10 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
             history: vec![],
         })
     }
-    let has_profiles = ordinary(c, "audit_user")? && c.query_row(
+    let has_profiles = ordinary(c, "audit_user")?
+        && table_has_column(c, "audit_user", "role").map_err(err)?
+        && table_has_column(c, "audit_user", "active").map_err(err)?
+        && c.query_row(
         "SELECT EXISTS(SELECT 1 FROM audit_user WHERE active=1 AND role='admin')", [], |r|r.get::<_,bool>(0)
     ).map_err(err)?;
     if parts.is_empty() && !has_profiles { return Err("В файле нет проектов и действующего администратора.".into()); }

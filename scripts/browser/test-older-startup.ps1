@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('chrome131','firefox140')][string]$Browser)
+param([Parameter(Mandatory)][ValidateSet('chrome116','chrome131','firefox140')][string]$Browser)
 $ErrorActionPreference='Stop'
 $work=Join-Path $env:RUNNER_TEMP "startup-$Browser"
 New-Item $work -ItemType Directory -Force | Out-Null
@@ -6,8 +6,9 @@ function Download($url,$file){
   curl.exe --fail --silent --show-error --location --retry 3 --max-time 150 $url -o $file
   if($LASTEXITCODE){throw "Could not download $url"}
 }
-if($Browser -eq 'chrome131'){
- $base='https://storage.googleapis.com/chrome-for-testing-public/131.0.6778.85/win64'
+if($Browser -like 'chrome*'){
+ $version=if($Browser -eq 'chrome116'){'116.0.5845.96'}else{'131.0.6778.85'}
+ $base="https://storage.googleapis.com/chrome-for-testing-public/$version/win64"
  foreach($name in 'chrome','chromedriver'){
   Download "$base/$name-win64.zip" "$work/$name.zip"
   Expand-Archive "$work/$name.zip" -DestinationPath $work

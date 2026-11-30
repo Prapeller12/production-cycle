@@ -27,7 +27,24 @@
     for(const id of ['Mapping','PlanRows','Reviews','Status']) $(id).replaceChildren();
     $('ReviewPane').open=false;$('ReviewPane').hidden=false;$('ExportTab').disabled=false;$('PinLabel').textContent='Ваш персональный ПИН';
   }
-  function tab(next){mode=next;positionActions();$('ExportPane').hidden=next!=='export';$('ImportPane').hidden=next!=='import';$('ImportActions').hidden=next!=='import';$('CommentLabel').hidden=next!=='import'&&!$('ReviewPane').open;
+  function showFileProtection(){
+    const isExport=mode==='export';
+    $('PassLabel').hidden=!isExport;
+    if(isExport)return;
+    const file=$('File').files[0];
+    if(!file)return;
+    const reader=new FileReader();
+    const isCurrent=()=>mode==='import' && $('File').files[0]===file;
+    reader.onload=()=>{
+      if(!isCurrent())return;
+      const header=String.fromCharCode(...new Uint8Array(reader.result));
+      $('PassLabel').hidden=header==='SQLite format 3\0';
+      if($('PassLabel').hidden)$('Pass').value='';
+    };
+    reader.onerror=()=>{if(isCurrent())$('PassLabel').hidden=false};
+    reader.readAsArrayBuffer(file.slice(0,16));
+  }
+  function tab(next){mode=next;showFileProtection();positionActions();$('ExportPane').hidden=next!=='export';$('ImportPane').hidden=next!=='import';$('ImportActions').hidden=next!=='import';$('CommentLabel').hidden=next!=='import'&&!$('ReviewPane').open;
     $('ExportTab').classList.toggle('active',next==='export');$('ImportTab').classList.toggle('active',next==='import');
     $('PassHint').textContent=next==='export'?'От 12 символов. Передайте фразу получателю отдельно.':'Введите фразу переданного файла. Для старой открытой базы оставьте поле пустым.';
     $('Go').textContent=next==='export'?'Скачать базу':'Подписать и применить';forgetSource();status('');}
@@ -90,7 +107,7 @@
     for(const r of p.receipt||[])container.append(el('p',(labels[r.state]||r.state)+' · '+r.reason));
   }}
   $('ExportTab').onclick=()=>{if(!busy)tab('export')};$('ImportTab').onclick=()=>{if(!busy&&!firstRun)tab('import')};
-  $('File').onchange=forgetSource;
+  $('File').onchange=()=>{$('Pass').value='';forgetSource();showFileProtection()};
   $('Pass').oninput=forgetSource;
   $('Comment').oninput=updateSignature;$('Pin').oninput=updateSignature;
   $('Inspect').onclick=guarded(async live=>{
@@ -106,6 +123,9 @@
     catalog=res.complete?[]:await invoke('production_list_projects');if(!current())return;
     status('Нажмите «Обновить», чтобы увидеть изменения до подписи.');
     const box=$('Mapping');box.replaceChildren(el('p','Источник: '+res.sender));
+    if(res.legacy && res.projects.some(p=>p.partialLegacy)){
+      box.append(el('p','Этот файл ранее принимался, но в связанном проекте сейчас меньше этапов, чем в исходной базе. Повторный импорт не дублирует операции. Для точного переноса исходной базы со всеми профилями используйте «Перенести базу с другого ПК» в отдельной пустой установке. Сохраните изменения текущей установки.'));
+    }
     if(res.legacy||res.keys.length){for(const k of res.keys)box.append(el('pre',k.name+' · SHA-256 открытого ключа\n'+k.fingerprint));
       const l=el('label');l.className='checkline';const ck=el('input');ck.type='checkbox';ck.dataset.trust='1';ck.onchange=updateSignature;l.append(ck,document.createTextNode(res.legacy?'Происхождение старой базы проверено.':'Я сверил отпечатки новых ключей с отправителем.'));box.append(l)}
     if(res.profiles!=null&&res.isAdmin)checkbox('Добавить отсутствующие профили из этой базы с прежними ПИН и ролями.','profiles',box).onchange=invalidate;

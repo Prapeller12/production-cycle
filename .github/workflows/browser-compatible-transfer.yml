@@ -76,6 +76,35 @@ jobs:
         with:
           name: browser-${{ matrix.engine }}-receipt
           path: dist/browser-evidence/
+  earlier-browser:
+    runs-on: windows-2022
+    timeout-minutes: 14
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome116, firefox140]
+    env:
+      CYCLE_QA_CURRENT: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+      - shell: pwsh
+        run: |
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          Expand-Archive "$env:RUNNER_TEMP/release/*.zip" "$env:RUNNER_TEMP/startup-${{ matrix.browser }}/kit"
+          & ./scripts/browser/test-older-startup.ps1 -Browser ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: startup-${{ matrix.browser }}
+          path: ${{ runner.temp }}/startup-${{ matrix.browser }}/startup.json
   server2019:
     needs: package
     env:
@@ -88,6 +117,10 @@ jobs:
         with:
           name: ProductionCycle-Browser-Windows-x64
           path: ${{ runner.temp }}/verified-browser
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
       - name: Prepare disposable virtual hardware
         run: |
           sudo apt-get -qq update

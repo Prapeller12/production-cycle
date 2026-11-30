@@ -34,7 +34,7 @@ def stop(host):
 host=start()
 browser=None
 try:
-    if family=='chrome131':
+    if family.startswith('chrome'):
         options=webdriver.ChromeOptions()
         options.binary_location=binary
         options.add_argument('--headless=new')
@@ -46,7 +46,7 @@ try:
         browser=webdriver.Firefox(service=FirefoxService(driver),options=options)
     print('BROWSER: WebDriver opened a browser session', flush=True)
     version=browser.capabilities['browserVersion']
-    assert version.startswith('131.' if family=='chrome131' else '140.'), version
+    assert version.startswith({'chrome116':'116.', 'chrome131':'131.', 'firefox140':'140.'}[family]), version
     wait=WebDriverWait(browser,25)
     def field(selector):
         return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR,selector)))
@@ -66,12 +66,24 @@ try:
         browser.refresh()
         field('#xdbFirstImport')
     print('BROWSER: vault created and survived two page reloads', flush=True)
-    field('#newAuditUserName').send_keys('Оператор стенда')
-    field('#newAuditUserPin').send_keys('794125')
-    field('#newAuditUserPinConfirm').send_keys('794125')
-    field('#createAuditUserBtn').click()
-    field('#auditUserError .notice.ok')
-    print('BROWSER: profile created before restarting the EXE', flush=True)
+    fixture=os.environ.get('CYCLE_QA_FIXTURES')
+    if fixture:
+        field('#xdbFirstImport').click()
+        field('#xdbFile').send_keys(str(Path(fixture)/'desktop.db'))
+        field('#xdbInspect').click()
+        assert 'Этапов: 100' in field('[data-admin]').find_element(By.XPATH,'../..').text
+        field('[data-trust]').click()
+        field('#xdbPin').send_keys('837492')
+        field('#xdbGo').click()
+        field('#networkLoginUser')
+        print('BROWSER: full desktop database accepted',flush=True)
+    else:
+        field('#newAuditUserName').send_keys('Оператор стенда')
+        field('#newAuditUserPin').send_keys('794125')
+        field('#newAuditUserPinConfirm').send_keys('794125')
+        field('#createAuditUserBtn').click()
+        field('#auditUserError .notice.ok')
+        print('BROWSER: profile created before restarting the EXE', flush=True)
     stop(host)
     host=start()
     browser.get(url)
@@ -83,11 +95,34 @@ try:
         assert field('output').text
         assert not browser.find_elements(By.ID,'confirm')
         field('#phrase').send_keys(phrase,Keys.ENTER)
-    assert 'Оператор стенда' in field('#networkLoginUser').text
-    field('#networkLoginPin').send_keys('794125',Keys.ENTER)
-    field('#personalPinBtn')
+    if fixture:
+        from selenium.webdriver.support.ui import Select
+        profile=Select(field('#networkLoginUser'))
+        reviewer=next(o for o in profile.options if 'Проверяющий стенда' in o.text)
+        profile.select_by_value(reviewer.get_attribute('value'))
+        field('#networkLoginPin').send_keys('837492',Keys.ENTER)
+        field('#personalPinBtn')
+        browser.execute_script("document.querySelector('#onboardingModal.open [data-close=onboardingModal]')?.click();document.querySelector('#loadJsonBtn').click()")
+        field('#projectsList .project-list-row')
+        for width in (1366,800):
+            browser.set_window_size(width,800)
+            layout=browser.execute_script("""
+                const head=document.querySelector('#projectsList .project-list-head');
+                const rows=[...document.querySelectorAll('#projectsList .project-list-row')];
+                const columns=e=>[...e.children].map(c=>Math.round(c.getBoundingClientRect().x));
+                return [head.clientHeight,columns(head),rows.map(columns),rows.map(r=>r.textContent)];
+            """)
+            assert len(layout[2])==3 and all(any(('из '+str(count)) in text for text in layout[3]) for count in (15,34,51)),layout
+            if width>960:
+                assert layout[0]>0 and all(len(set(row))==6 and all(abs(a-b)<=2 for a,b in zip(row,layout[1])) for row in layout[2]),layout
+            else:
+                assert layout[0]==0 and all(len(set(row))==2 for row in layout[2]),layout
+    else:
+        assert 'Оператор стенда' in field('#networkLoginUser').text
+        field('#networkLoginPin').send_keys('794125',Keys.ENTER)
+        field('#personalPinBtn')
     print('BROWSER: the original profile opened after restarting the EXE', flush=True)
-    result=dict(browser=family,version=version,create=True,reloads=2,wrongPhraseRejected=not bool(os.environ.get("CYCLE_QA_CURRENT")),automaticOpen=bool(os.environ.get("CYCLE_QA_CURRENT")),reopened=True,profilePreserved=True)
+    result=dict(desktopTransfer=bool(fixture),browser=family,version=version,create=True,reloads=2,wrongPhraseRejected=not bool(os.environ.get("CYCLE_QA_CURRENT")),automaticOpen=bool(os.environ.get("CYCLE_QA_CURRENT")),reopened=True,profilePreserved=True)
     Path(report).write_text(json.dumps(result),encoding='utf8')
     print('STARTUP PASS',json.dumps(result))
 finally:

@@ -73,6 +73,7 @@ def prepare():
     if os.environ.get('CYCLE_QA_CURRENT'):
         with ZipFile(release) as pack:
             assert ('Browser source '+os.environ['GITHUB_SHA']) in pack.read('BUILD.txt').decode()
+        shutil.copyfile(Path(os.environ['RUNNER_TEMP'])/'fixture/desktop.db', CD/'desktop.db')
         (CD/'current-release.sha256').write_text(hashlib.sha256(release.read_bytes()).hexdigest())
     else:
         assert hashlib.sha256(release.read_bytes()).hexdigest() == RELEASE_SHA

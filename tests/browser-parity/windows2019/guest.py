@@ -138,6 +138,7 @@ try:
     if (ROOT/'current-release.sha256').exists():
         assert report['sha256']['release.zip'] == (ROOT/'current-release.sha256').read_text()
         os.environ['CYCLE_QA_CURRENT'] = '1'
+        os.environ['CYCLE_QA_FIXTURES'] = str(ROOT)
     else:
         assert report['sha256']['release.zip'] == 'c5db398603c40a6401ef2b7417e1f1b8a202ed468761546ee591dd0356bcf7ad'
         assert report['sha256']['START-SERVER.cmd'] == '3b9f0b6d4792b94ae2fd34499527e50a281d8eba07c36a614552eaf1c464eefc'

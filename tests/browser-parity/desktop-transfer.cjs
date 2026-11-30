@@ -23,6 +23,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await (await page.$('#xdbFile')).uploadFile(path.join(fixtures,'desktop.db'));
   await click(page,'#xdbInspect');
   await page.waitForSelector('[data-admin]');
+  assert.equal(await page.$eval('#xdbPassLabel',e=>e.getClientRects().length),0);
   assert.match(await page.$eval('#xdbMapping',e=>e.textContent),/Профилей: 2 · Проектов: 3 · Этапов: 100/);
   await click(page,'[data-trust]');
   await fill(page,'#xdbPin','000000');

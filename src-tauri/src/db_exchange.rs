@@ -340,7 +340,16 @@ fn discover(c: &Connection, p: &Packet) -> R<Value> {
         };
         let destination = target(c, p, part)?;
         let reason = skip_reason(c, p, part, destination, &home, &epoch)?;
-        projects.push(json!({"removed":reason.is_some(),"skipReason":reason,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
+        let partial_legacy = if p.kind == "legacy" {
+            if let Some(id) = destination {
+                let delivered: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM exchange_delivery WHERE packet=? AND guid=?)",
+                    params![p.id,part.guid], |r|r.get(0)).map_err(err)?;
+                let count: i64 = c.query_row("SELECT COUNT(*) FROM production_stage WHERE cycle_id=?", [id], |r|r.get(0)).map_err(err)?;
+                delivered && count < part.current.stages.len() as i64
+            } else { false }
+        } else { false };
+        projects.push(json!({"partialLegacy":partial_legacy,"removed":reason.is_some(),"skipReason":reason,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
     }
     Ok(
         json!({"projects":projects,"complete":p.complete(),"profiles":p.image.as_ref().map(|i|i.profile_count()),"isAdmin":false,"kind":p.kind,"sender":p.exporter,"keys":keys(c,p)?,"legacy":p.kind=="legacy"}),
