@@ -154,7 +154,7 @@ impl ProductionDb {
         let updated=read_user(&tx,current.id)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
-        let backup_warning=self.create_backup("auto-save").err().map(|error|format!("Профиль изменён, но резервная копия не создана: {error}"));
+        let backup_warning=self.backup_after_change("auto-save").err().map(|error|format!("Профиль изменён, но резервная копия не создана: {error}"));
         Ok(UserUpdateResult {user:updated,backup_warning})
     }
 
@@ -178,7 +178,7 @@ impl ProductionDb {
         let user=read_user(&tx,current.id)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
-        let backup_warning=self.create_backup("auto-save").err().map(|error|format!("Профиль удалён, но резервная копия не создана: {error}"));
+        let backup_warning=self.backup_after_change("auto-save").err().map(|error|format!("Профиль удалён, но резервная копия не создана: {error}"));
         Ok(UserUpdateResult{user,backup_warning})
     }
 

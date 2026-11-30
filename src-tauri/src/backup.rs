@@ -10,8 +10,11 @@ use crate::infrastructure::network::NetworkRuntime;
 
 use crate::production::{initialize_schema, ProductionDb, SCHEMA_VERSION};
 
+#[cfg(not(feature = "server"))]
 const MAX_BACKUPS: usize = 10;
 const BACKUP_PREFIX: &str = "production-cycle_";
+#[cfg(feature = "server")]
+pub(crate) const AUTOMATIC_FILE: &str = "production-cycle_auto-save_latest.db";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,6 +149,7 @@ fn backup_paths(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+#[cfg(not(feature = "server"))]
 fn prune_backups(dir: &Path) -> Result<(), String> {
     for path in backup_paths(dir)?.into_iter().skip(MAX_BACKUPS) {
         fs::remove_file(path).map_err(|error| error.to_string())?;
@@ -153,6 +157,7 @@ fn prune_backups(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(feature = "server"))]
 pub(crate) fn create_backup_from_connection(
     conn: &Connection,
     dir: &Path,
@@ -177,6 +182,31 @@ pub(crate) fn create_backup_from_connection(
     Ok(summary)
 }
 
+#[cfg(feature = "server")]
+pub(crate) fn create_backup_from_connection(
+    conn: &Connection, dir: &Path, kind: &str, _prune: bool,
+) -> Result<BackupSummary, String> {
+    let file_name = match kind {
+        "auto-save" => AUTOMATIC_FILE,
+        "manual" => "production-cycle_manual_latest.db",
+        "before-migration" => "production-cycle_before-migration_latest.db",
+        "before-restore" => "production-cycle_before-restore_latest.db",
+        _ => return Err("Неизвестный тип резервной копии.".into()),
+    };
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let pending = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?.into_temp_path();
+    crate::vault::backup(conn, &pending)?;
+    let mut checked = inspect_backup(&pending);
+    if !checked.valid {
+        return Err(checked.validation_error.unwrap_or_else(|| "Не удалось проверить новую копию.".into()));
+    }
+    fs::OpenOptions::new().write(true).open(&pending).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+    crate::infrastructure::network::atomic_replace(&pending, &dir.join(file_name))?;
+    checked.kind = kind.to_string();
+    checked.file_name = file_name.to_string();
+    Ok(checked)
+}
+
 fn checked_backup_path(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
     let candidate = Path::new(file_name);
     if candidate.components().count() != 1
@@ -194,6 +224,20 @@ fn checked_backup_path(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
 }
 
 impl ProductionDb {
+    pub(crate) fn backup_after_change(&self, kind: &str) -> Result<Option<BackupSummary>, String> {
+        #[cfg(not(feature = "server"))]
+        { self.create_backup(kind).map(Some) }
+        #[cfg(feature = "server")]
+        {
+            let _ = kind;
+            let dir = self.backup_dir.as_deref().ok_or("Папка резервных копий недоступна.")?;
+            let conn = self.conn.lock().map_err(|_| "База данных занята")?;
+            // Keep the first committed state until the next scheduled snapshot.
+            if dir.join(AUTOMATIC_FILE).try_exists().map_err(|e| e.to_string())? { return Ok(None); }
+            create_backup_from_connection(&conn, dir, "auto-save", false).map(Some)
+        }
+    }
+
     pub fn create_backup(&self, kind: &str) -> Result<BackupSummary, String> {
         let dir = self.backup_dir.as_deref().ok_or_else(|| "Резервные копии недоступны для временной базы.".to_string())?;
         let conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
@@ -209,6 +253,8 @@ impl ProductionDb {
 
     pub fn list_backups(&self) -> Result<Vec<BackupSummary>, String> {
         let dir = self.backup_dir.as_deref().ok_or_else(|| "Папка резервных копий недоступна.".to_string())?;
+        #[cfg(feature = "server")]
+        let _guard = self.conn.lock().map_err(|_| "База данных занята")?;
         backup_paths(dir).map(|paths| paths.into_iter().map(|path| inspect_backup(&path)).collect())
     }
 
@@ -218,19 +264,35 @@ impl ProductionDb {
         admin_user_id: i64,
         admin_pin: &str,
     ) -> Result<RestoreReport, String> {
+        self.restore_backup_if_current(file_name, admin_user_id, admin_pin, None)
+    }
+
+    pub(crate) fn restore_backup_if_current(&self, file_name: &str, admin_user_id: i64, admin_pin: &str, expected_created_at: Option<&str>) -> Result<RestoreReport, String> {
         let dir = self.backup_dir.as_deref().ok_or_else(|| "Папка резервных копий недоступна.".to_string())?;
+        let mut conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
+        crate::audit::authenticate_admin(&conn, admin_user_id, admin_pin)?;
         let source = checked_backup_path(dir, file_name)?;
         let source_summary = inspect_backup(&source);
+        if expected_created_at.is_some_and(|seen| seen != source_summary.created_at) {
+            return Err("Копия обновилась после открытия списка. Обновите список и выберите копию повторно.".into());
+        }
         if !source_summary.valid {
             return Err(source_summary.validation_error.unwrap_or_else(|| "Копия не прошла проверку.".into()));
         }
-        let mut conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
-        crate::audit::authenticate_admin(&conn, admin_user_id, admin_pin)?;
+        // When restoring the safety slot itself, preserve the selected bytes before
+        // replacing that slot with the current database for rollback.
+        #[cfg(feature = "server")]
+        let selected_copy = if file_name == "production-cycle_before-restore_latest.db" {
+            let keep = tempfile::NamedTempFile::new_in(dir).map_err(|e|e.to_string())?.into_temp_path();
+            fs::copy(&source, &keep).map_err(|e|e.to_string())?;
+            Some(keep)
+        } else { None };
+        #[cfg(feature = "server")]
+        let source = selected_copy.as_deref().unwrap_or(&source);
         let safety = create_backup_from_connection(&conn, dir, "before-restore", false)?;
         let restore_result = (|| -> Result<(usize, usize, i64, String), String> {
             crate::vault::restore(&mut conn, &source).map_err(|error| error.to_string())?;
             initialize_schema(&conn).map_err(|error| error.to_string())?;
-            #[cfg(not(feature="server"))]
             conn.execute("UPDATE exchange_store SET generation=lower(hex(randomblob(16))) WHERE singleton=1",[]).map_err(|e|e.to_string())?;
             validate_connection(&conn)
         })();
@@ -246,6 +308,7 @@ impl ProductionDb {
                 });
             }
         };
+        #[cfg(not(feature = "server"))]
         prune_backups(dir)?;
         Ok(RestoreReport {
             restored_file_name: file_name.to_string(),
@@ -312,8 +375,38 @@ mod tests {
         assert_eq!(db.load_snapshot_by_id(first.project_id).unwrap().unwrap().project.name,"До изменения");
         assert!(db.list_backups().unwrap().iter().any(|item|item.kind=="before-restore"&&item.valid));
         for _ in 0..12 { db.create_backup_as_admin(owner.id,"739201").unwrap(); }
+        #[cfg(not(feature = "server"))]
         assert_eq!(db.list_backups().unwrap().len(),MAX_BACKUPS);
+        #[cfg(feature = "server")]
+        {
+            let backups=db.list_backups().unwrap();
+            assert_eq!(backups.len(),3);
+            assert_eq!(backups.iter().filter(|b|b.kind=="manual").count(),1);
+            assert!(db.restore_backup_if_current(&first_backup.file_name,owner.id,"739201",Some("outdated")).is_err());
+            db.restore_backup_as_admin(&restored.safety_backup_file_name,owner.id,"739201").unwrap();
+            assert_eq!(db.load_snapshot_by_id(first.project_id).unwrap().unwrap().project.name,"После изменения");
+            db.restore_backup_as_admin(&restored.safety_backup_file_name,owner.id,"739201").unwrap();
+            assert_eq!(db.load_snapshot_by_id(first.project_id).unwrap().unwrap().project.name,"До изменения");
+        }
         drop(db);fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(feature = "server")]
+    fn a_failed_replacement_preserves_the_previous_automatic_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = ProductionDb::open(&directory.path().join("production-cycle.db")).unwrap();
+        let first = db.create_backup("auto-save").unwrap();
+        let backups = db.backup_dir.as_ref().unwrap();
+        let path = backups.join(&first.file_name);
+        let previous = fs::read(&path).unwrap();
+        let invalid = Connection::open_in_memory().unwrap();
+        invalid.execute_batch("CREATE TABLE unrelated(id INTEGER)").unwrap();
+        assert!(create_backup_from_connection(&invalid, backups, "auto-save", false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        let second = db.create_backup("auto-save").unwrap();
+        assert_eq!(first.file_name, second.file_name);
+        assert_eq!(fs::read_dir(backups).unwrap().count(), 1);
     }
 
     #[test]

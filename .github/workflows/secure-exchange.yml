@@ -4,6 +4,12 @@ on:
     branches: [feature/offline-db-exchange-20261124]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      regression_only:
+        description: Only the browser edition is distributed by the calling workflow
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -37,7 +43,7 @@ jobs:
         shell: pwsh
         run: ./scripts/package-exchange.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ hashFiles('docs/database-encryption.json') != '' }}
+        if: ${{ !inputs.regression_only && hashFiles('docs/database-encryption.json') != '' }}
         with:
           name: ProductionCycle-Windows-x64
           path: dist/exchange/*.zip

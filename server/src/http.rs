@@ -8,8 +8,17 @@ use tiny_http::{Header, Method, Request, Response, Server, SslConfig, StatusCode
 const MAX_BODY: u64 = 32 * 1024 * 1024;
 const COOKIE: &str = "production_cycle_session";
 
+#[path="browser_commands.rs"]
+mod browser_commands;
+#[path="browser_vault.rs"]
+mod browser_vault;
+use browser_vault::Host;
+
 pub struct App {
-    pub db: ProductionDb,
+    mode: crate::infrastructure::network::NetworkRuntime,
+    preferences: crate::statistics_preferences::StatisticsPreferences,
+    pub db: Arc<ProductionDb>,
+    backups: crate::backup_schedule::BackupSchedule,
     sessions: Sessions,
     data: PathBuf,
     failed: HashMap<String, (Instant, usize)>,
@@ -21,26 +30,25 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 }
 
 impl App {
-    fn open(root: &Path, config: &Config) -> Result<(Self, fs::File), String> {
-        let data = config::inside(root, &config.data_directory)?;
-        let lock = config::lock_data(&data)?;
-        let real = data.canonicalize().map_err(|e|e.to_string())?;
-        if !config::local_path(&real) { return Err("База сервера должна находиться на локальном диске.".into()); }
-        let db = ProductionDb::open_with_backup_dir(&data.join("production-cycle.db"), Some(data.join("backups"))).map_err(|e|e.to_string())?;
-        Ok((Self { db, sessions: Sessions::new(config.max_clients, Duration::from_secs(config.session_timeout_seconds)), data, failed: HashMap::new() }, lock))
+    fn open(data:PathBuf, config:&Config)->Result<Self,String>{
+        let db=Arc::new(ProductionDb::open(&data.join("production-cycle.db")).map_err(|e|e.to_string())?);
+        let backups=crate::backup_schedule::BackupSchedule::start(Arc::clone(&db))?;
+        let preferences=crate::statistics_preferences::StatisticsPreferences::from_folders(data.join("preferences"),Ok(data.join("recovery/statistics-preferences")),!config.offline_workstation);
+        let maximum=if config.offline_workstation{1}else{config.max_clients};
+        Ok(Self{db,backups,sessions:Sessions::new(maximum,Duration::from_secs(config.session_timeout_seconds)),data,failed:HashMap::new(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
     }
     fn signed_user(&mut self, token: &str) -> Result<AuditUserSummary, String> {
-        self.sessions.user(token)?.ok_or_else(||"Сначала создайте единственного администратора программы.".to_string()).and_then(|u| {
-            if self.db.list_audit_users()?.iter().any(|a|a.id==u.id && a.active && a.key_fingerprint==u.key_fingerprint) { Ok(u) }
-            else { Err("Профиль сеанса изменён или отключён. Войдите повторно.".into()) }
-        })
+        let old=self.sessions.user(token)?.ok_or("Сначала создайте администратора программы.")?;
+        self.db.list_audit_users()?.into_iter().find(|u|u.id==old.id && u.active && u.key_fingerprint==old.key_fingerprint && u.role==old.role)
+            .ok_or_else(||"Профиль сеанса изменён. Войдите повторно.".into())
     }
     fn invoke(&mut self, command: &str, args: Value, token: &str, local: bool) -> Result<Reply, String> {
+        if command.starts_with("exchange_") {return self.exchange(command,&args,token,local);}
         match command {
             "network_status" => {
                 if let Ok(current)=self.sessions.user(token){
                     let users=self.db.list_audit_users()?;
-                    let valid=match current{Some(current)=>users.iter().any(|u|u.id==current.id&&u.active&&u.key_fingerprint==current.key_fingerprint),None=>users.is_empty()};
+                    let valid=match current{Some(current)=>users.iter().any(|u|u.id==current.id&&u.active&&u.key_fingerprint==current.key_fingerprint&&u.role==current.role),None=>users.is_empty()};
                     if !valid{self.sessions.logout(token);}
                 }
                 return value(self.sessions.status(token));
@@ -65,6 +73,10 @@ impl App {
                 let current = self.sessions.user(token)?;
                 let input: CreateAuditUserInput = arg(&args,"input")?;
                 if current.is_none() && (!local || !self.db.list_audit_users()?.is_empty()) { return Err("Первичная настройка доступна только локально до создания администратора.".into()); }
+                if let Some(connected)=current.as_ref(){
+                    let actor=self.signed_user(token)?;
+                    if actor.role!="admin" || input.admin_user_id!=Some(connected.id){return Err("Создавать пользователей может только вошедший администратор.".into());}
+                } else if input.admin_user_id.is_some(){return Err("Неверный профиль первичной настройки.".into());}
                 let user = self.db.create_audit_user(input)?;
                 if current.is_none() { self.sessions.bind(token,user.clone())?; }
                 return value(user);
@@ -72,7 +84,24 @@ impl App {
             _ => {}
         }
         let current = self.signed_user(token)?;
+        if command.starts_with("statistics_preferences_"){return self.stats(command,&args,&current,token);}
+        if ["audit_verify_log","audit_authorize_admin","audit_admin_update_user","audit_admin_delete_user","audit_admin_user_statistics","audit_delete_project","backup_list","backup_schedule_status","backup_create","backup_restore"].contains(&command) && current.role!="admin" {
+            return Err("Действие доступно только вошедшему администратору.".into());
+        }
+        let identity=match command {
+            "audit_save_snapshot"|"audit_authorize_admin"|"audit_replace_dictionary_value"=>args.get("userId"),
+            "audit_admin_update_user"|"audit_admin_delete_user"=>args["input"].get("adminUserId"),
+            "audit_verify_log"|"audit_admin_user_statistics"|"backup_create"|"backup_restore"=>args.get("adminUserId"),
+            _=>None
+        };
+        if identity.is_some_and(|id|id.as_i64()!=Some(current.id)){return Err("Подтвердите действие под своим действующим профилем.".into());}
         match command {
+            "validate_statistics_export"=>{crate::statistics_preferences::validate_export(&arg::<String>(&args,"name")?,&arg::<String>(&args,"text")?)?;value(())},
+            "local_change_personal_pin"=>value(self.db.change_personal_pin(current.id,&arg::<String>(&args,"currentPin")?,&arg::<String>(&args,"newPin")?)?),
+            "audit_delete_project"=>value(self.db.delete_project_signed(arg(&args,"projectId")?,&arg::<String>(&args,"revision")?,current.id,&arg::<String>(&args,"pin")?)?),
+            "audit_admin_update_user"=>value(self.db.update_audit_user(arg(&args,"input")?)?),
+            "audit_admin_delete_user"=>value(self.db.delete_audit_user(arg(&args,"input")?)?),
+            "audit_admin_user_statistics"=>value(self.db.audit_user_statistics(arg(&args,"targetUserId")?,current.id,&arg::<String>(&args,"adminPin")?,arg(&args,"from")?,arg(&args,"to")?,arg(&args,"offset")?)?),
             "production_validate" => value(production::validate_snapshot(&arg(&args,"snapshot")?).map_err(|e|e.to_string())?),
             "production_load_snapshot" => value(self.db.load_snapshot(&arg::<String>(&args,"orderNo")?).map_err(|e|e.to_string())?),
             "production_load_snapshot_by_id" => value(self.db.load_snapshot_by_id(arg(&args,"projectId")?).map_err(|e|e.to_string())?),
@@ -100,18 +129,19 @@ impl App {
             "audit_authorize_admin" => { self.db.authorize_admin(arg(&args,"userId")?,&arg::<String>(&args,"pin")?)?;self.sessions.elevate(token);value(()) }
             "audit_save_snapshot" => value(self.db.save_signed_snapshot(&arg(&args,"snapshot")?,arg(&args,"userId")?,&arg::<String>(&args,"pin")?,&arg::<String>(&args,"comment")?,arg(&args,"evidence")?)?),
             "audit_list_events" => {
-                if !self.sessions.admin(token) { return Err("Откройте административный интерфейс с PIN администратора.".into()); }
                 value(self.db.list_audit_events(arg(&args,"projectId")?)?)
             }
             "audit_verify_log" => value(self.db.verify_audit_log(arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?,arg(&args,"projectId")?)?),
             "audit_replace_dictionary_value" => value(self.db.replace_dictionary_value_signed(arg(&args,"kind")?,&arg::<String>(&args,"fromValue")?,&arg::<String>(&args,"toValue")?,arg(&args,"userId")?,&arg::<String>(&args,"pin")?,&arg::<String>(&args,"comment")?)?),
-            "backup_list" => {
+            "backup_list" | "backup_schedule_status" => {
                 if !self.sessions.admin(token) { return Err("Список резервных копий доступен в административном интерфейсе.".into()); }
+                if command=="backup_schedule_status" {return value(json!({"intervalSeconds":crate::backup_schedule::INTERVAL.as_secs(),"lastError":self.backups.last_error()}));}
                 value(self.db.list_backups()?)
             }
             "backup_create" => value(self.db.create_backup_as_admin(arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?)?),
             "backup_restore" => {
-                let result=self.db.restore_backup_as_admin(&arg::<String>(&args,"fileName")?,arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?)?;
+                let seen: Option<String> = arg(&args,"expectedCreatedAt")?;
+                let result=self.db.restore_backup_if_current(&arg::<String>(&args,"fileName")?,arg(&args,"adminUserId")?,&arg::<String>(&args,"adminPin")?,seen.as_deref())?;
                 self.sessions.retain_current(token);
                 value(result)
             }
@@ -121,7 +151,7 @@ impl App {
                 let folder=self.data.join("drafts").join(current.id.to_string()).join(&session[..16]);
                 fs::create_dir_all(&folder).map_err(|e|config::io_error("Не удалось сохранить черновик",&folder,e))?;
                 let path=folder.join(snapshot.database_id.map(|id|id.to_string()).unwrap_or("new".into())+".json");
-                atomic_write(&path,&serde_json::to_vec(&json!({"format":"production-cycle-browser-draft-v1","userId":current.id,"savedAt":chrono::Local::now().to_rfc3339(),"snapshot":snapshot})).map_err(|e|e.to_string())?)?;
+                atomic_write(&path,&crate::vault::seal_draft(&serde_json::to_vec(&json!({"format":"production-cycle-browser-draft-v1","userId":current.id,"savedAt":chrono::Local::now().to_rfc3339(),"snapshot":snapshot})).map_err(|e|e.to_string())?)?)?;
                 value(json!({"location":"shared","savedAt":chrono::Local::now().to_rfc3339()}))
             }
             _ => Err("Неизвестная или запрещённая операция. Изменения базы требуют подписанного сохранения.".into()),
@@ -129,25 +159,29 @@ impl App {
     }
 }
 
-fn atomic_write(path:&Path,bytes:&[u8])->Result<(),String>{
+pub(crate) fn atomic_write(path:&Path,bytes:&[u8])->Result<(),String>{
     let temp=path.with_extension(format!("{}.tmp",uuid::Uuid::new_v4()));
     let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&temp).map_err(|e|e.to_string())?;
     file.write_all(bytes).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;drop(file);
-    #[cfg(not(windows))] let result=fs::rename(&temp,path).map_err(|e|e.to_string());
+    let result=atomic_replace(&temp,path);
+    if result.is_err(){let _=fs::remove_file(temp);}result
+}
+pub(crate) fn atomic_replace(temp:&Path,path:&Path)->Result<(),String>{
+    #[cfg(not(windows))] let result=fs::rename(temp,path).map_err(|e|e.to_string());
     #[cfg(windows)] let result={
         use std::os::windows::ffi::OsStrExt;
         #[link(name="kernel32")] extern "system" {fn MoveFileExW(from:*const u16,to:*const u16,flags:u32)->i32;}
         let from:Vec<_>=temp.as_os_str().encode_wide().chain(Some(0)).collect();let to:Vec<_>=path.as_os_str().encode_wide().chain(Some(0)).collect();
         if unsafe{MoveFileExW(from.as_ptr(),to.as_ptr(),9)}!=0{Ok(())}else{Err(std::io::Error::last_os_error().to_string())}
     };
-    if result.is_err(){let _=fs::remove_file(temp);}result
+    result
 }
 
 fn header(request:&Request,name:&str)->Option<String>{request.headers().iter().find(|h|h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h|h.value.as_str().to_string())}
-fn token(request:&Request)->String{header(request,"Cookie").unwrap_or_default().split(';').find_map(|v|{let (k,v)=v.trim().split_once('=')?;if k==COOKIE{Some(v.to_string())}else{None}}).unwrap_or_default()}
+fn token(request:&Request,cookie_name:&str)->String{header(request,"Cookie").unwrap_or_default().split(';').find_map(|v|{let (k,v)=v.trim().split_once('=')?;if k==cookie_name{Some(v.to_string())}else{None}}).unwrap_or_default()}
 fn response(body:Vec<u8>,status:u16,mime:&str)->Response<std::io::Cursor<Vec<u8>>>{
-    let mut r=Response::from_data(body).with_status_code(StatusCode(status));
-    for (key,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","same-origin"),("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")] {
+    let mut r=Response::from_data(body).with_status_code(StatusCode(status)).with_chunked_threshold(usize::MAX);
+    for (key,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","same-origin"),("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")] {
         if let Ok(h)=Header::from_bytes(key,value){r.add_header(h);}
     }r
 }
@@ -170,7 +204,7 @@ fn same_origin(request:&Request,config:&Config)->bool{
 }
 
 #[derive(Deserialize)] struct Invocation {command:String, #[serde(default)] args:Value}
-fn handle(mut request:Request,root:&Path,config:&Config,app:&Mutex<App>,runtime:&crate::launcher::Runtime,stop:&AtomicBool){
+fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtime:&crate::launcher::Runtime,stop:&AtomicBool){
     if !allowed_host(&request,config){error(request,400,"Адрес запроса не соответствует настройке publicUrl сервера.");return;}
     let path=request.url().split('?').next().unwrap_or("/").to_string();
     if path=="/__local/stop" {
@@ -183,29 +217,70 @@ fn handle(mut request:Request,root:&Path,config:&Config,app:&Mutex<App>,runtime:
         stop.store(true,Ordering::SeqCst);
         let _=request.respond(response(b"{\"stopping\":true}".to_vec(),200,"application/json"));return;
     }
+    let local=request.remote_addr().is_some_and(|a|a.ip().is_loopback());
+    if path=="/api/vault" || path=="/vault/open" {
+        browser_vault::handle(request,host,config,local,path=="/vault/open");
+        return;
+    }
     if path.starts_with("/api/"){
-        if request.method()!=&Method::Post || !same_origin(&request,config){error(request,403,"Запрос отклонён: требуется обращение с самого приложения.");return;}
+        if request.method()!=&Method::Post || !same_origin(&request,config){error(request,403,"Запрос отклонён.");return;}
         let logout=path=="/api/logout";
-        if !logout && (path!="/api/invoke" || header(&request,"X-Production-Request").as_deref()!=Some("1") || !header(&request,"Content-Type").unwrap_or_default().starts_with("application/json")) {error(request,403,"Некорректный запрос приложения.");return;}
-        if request.body_length().map(|n|n as u64>MAX_BODY).unwrap_or(false){error(request,413,"Размер проекта превышает 32 МиБ.");return;}
-        let mut bytes=Vec::new();if request.as_reader().take(MAX_BODY+1).read_to_end(&mut bytes).is_err()||bytes.len()as u64>MAX_BODY{error(request,400,"Не удалось прочитать запрос.");return;}
-        let Ok(mut app)=app.lock()else{error(request,503,"Сервер временно недоступен.");return;};
-        let token=token(&request);
+        let exchange=path=="/api/exchange";
+        let download=path=="/api/download";
+        if !logout && ((!exchange && !download && path!="/api/invoke") || header(&request,"X-Production-Request").as_deref()!=Some("1") || !header(&request,"Content-Type").unwrap_or_default().starts_with("application/json")) {error(request,403,"Некорректный запрос приложения.");return;}
+        // Browsers share cookies across ports. Central and offline workspaces can
+        // be open side by side on the same hostname and must keep distinct sessions.
+        let cookie_name=format!("{COOKIE}_{}",&runtime.instance[..16]);
+        let token=token(&request,&cookie_name);
+        // An upload can take minutes on a remote workstation. Keep database access
+        // serialized, but let other sessions read and save while bytes are arriving.
+        let limit={
+            let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
+            let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
+            let connected=app.sessions.user(&token).is_ok();
+            if (exchange||download)&&!connected{error(request,403,"Войдите в программу.");return;}
+            if exchange {(crate::exchange_file::MAX as u64)*4/3+1024*1024}
+            else if download||!connected {8192}
+            else {MAX_BODY}
+        };
+        if request.body_length().is_some_and(|n|n as u64>limit){error(request,413,"Файл превышает допустимый размер.");return;}
+        let mut bytes=Vec::new();
+        if request.as_reader().take(limit+1).read_to_end(&mut bytes).is_err()||bytes.len()as u64>limit {error(request,413,"Не удалось прочитать запрос в допустимом размере.");return;}
+        let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
+        let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
+        let remote=request.remote_addr().map(|a|a.ip().to_string()).unwrap_or_default();
+        app.failed.retain(|_,(time,_)|time.elapsed()<Duration::from_secs(60));
+        if !logout && app.failed.get(&remote).is_some_and(|(_,n)|*n>=5){error(request,429,"Слишком много неверных ПИН. Повторите через минуту.");return;}
+        if download {
+            let parsed=serde_json::from_slice::<Value>(&bytes);
+            let result=parsed.map_err(|_|"Неверный запрос скачивания.".to_string()).and_then(|args|app.download(&args,&token));
+            match result {
+                Ok((file,name,directory))=>{
+                    drop(state);
+                    let mut r=Response::from_file(file).with_chunked_threshold(usize::MAX);
+                    for (key,val) in [("Content-Type","application/octet-stream".to_owned()),("Cache-Control","no-store".into()),("X-Content-Type-Options","nosniff".into()),("Content-Disposition",format!("attachment; filename=\"{name}\""))] {
+                        if let Ok(h)=Header::from_bytes(key,val.as_bytes()){r.add_header(h);}
+                    }
+                    let _=request.respond(r);
+                    drop(directory);
+                }
+                Err(e)=>{if e.contains("PIN"){app.failed.entry(remote).or_insert((Instant::now(),0)).1+=1;}error(request,400,&e)}
+            }
+            return;
+        }
         let result=if logout{app.sessions.logout(&token);Ok(Reply{value:Value::Null,cookie:Some(String::new())})}else{
-            let input:Invocation=match serde_json::from_slice(&bytes){Ok(v)=>v,Err(_)=>{drop(app);error(request,400,"Некорректный JSON запроса.");return;}};
-            let remote=request.remote_addr().map(|a|a.ip().to_string()).unwrap_or_default();
-            app.failed.retain(|_,(time,_)|time.elapsed()<Duration::from_secs(60));
-            if app.failed.get(&remote).map(|(_,n)|*n>=5).unwrap_or(false){drop(app);error(request,429,"Слишком много неверных PIN. Повторите через минуту.");return;}
-            let local=request.remote_addr().map(|a|a.ip().is_loopback()).unwrap_or(false);
+            let input:Invocation=match serde_json::from_slice(&bytes){Ok(v)=>v,Err(_)=>{error(request,400,"Некорректный JSON запроса.");return;}};
+            drop(bytes);
+            if exchange && !input.command.starts_with("exchange_"){error(request,403,"Метод не разрешён.");return;}
             let result=app.invoke(&input.command,input.args,&token,local);
             if result.as_ref().err().map(|e|e.contains("PIN")||e.contains("ключ подписи")).unwrap_or(false){let e=app.failed.entry(remote).or_insert((Instant::now(),0));e.1+=1;}
             result
         };
-        drop(app);
+        drop(state);
         match result{
             Ok(reply)=>{
                 let mut r=response(serde_json::to_vec(&json!({"ok":true,"result":reply.value})).unwrap_or_default(),200,"application/json; charset=utf-8");
-                if let Some(cookie)=reply.cookie{let secure=if config.tls{"; Secure"}else{""};let expiry=if cookie.is_empty(){"; Max-Age=0"}else{""};let value=format!("{COOKIE}={cookie}; Path=/api; HttpOnly; SameSite=Strict{secure}{expiry}");if let Ok(h)=Header::from_bytes("Set-Cookie",value){r.add_header(h);}}
+                if let Some(cookie)=reply.cookie{let secure=if config.tls{"; Secure"}else{""};let expiry=if cookie.is_empty(){"; Max-Age=0"}else{""};let value=format!("{cookie_name}={cookie}; Path=/api; HttpOnly; SameSite=Strict{secure}{expiry}");if let Ok(h)=Header::from_bytes("Set-Cookie",value){r.add_header(h);}}
                 let _=request.respond(r);
             }
             Err(message)=>error(request,400,&message),
@@ -214,11 +289,12 @@ fn handle(mut request:Request,root:&Path,config:&Config,app:&Mutex<App>,runtime:
     }
     if request.method()!=&Method::Get && request.method()!=&Method::Head{error(request,405,"Метод не поддерживается.");return;}
     if path=="/health"{let _=request.respond(response(serde_json::to_vec(&runtime.health()).unwrap_or_default(),200,"application/json"));return;}
-    if path=="/server-config.js"{let _=request.respond(response(b"window.__PRODUCTION_SERVER__={enabled:true};".to_vec(),200,"text/javascript; charset=utf-8"));return;}
+    if path=="/server-config.js"{let _=request.respond(response(format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};",config.offline_workstation).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
     let mut relative=path.trim_start_matches('/').to_string();
-    if relative.is_empty()||relative=="index.html"{
-        let legacy=header(&request,"User-Agent").map(|a|a.contains("Trident/")||a.contains("MSIE ")).unwrap_or(false)||request.url().contains("legacy=1");
-        relative=if legacy{"legacy/index.html"}else{"index.html"}.into();
+    if relative.is_empty()||relative=="index.html"||relative=="browser.html"{
+        let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер занят.");return;}};
+        if state.app.is_none(){browser_vault::page(request,&mut state,local);return;}
+        relative=if root.join("frontend/browser.html").is_file(){"browser.html"}else{"index.html"}.into();
     }
     if Path::new(&relative).components().any(|c|!matches!(c,Component::Normal(_)))||relative.contains('%')||relative.contains('\\'){error(request,404,"Файл не найден.");return;}
     let frontend=root.join("frontend");let path=frontend.join(&relative);
@@ -226,8 +302,13 @@ fn handle(mut request:Request,root:&Path,config:&Config,app:&Mutex<App>,runtime:
     let extension=real.extension().and_then(|x|x.to_str()).unwrap_or("");
     let mime=match extension{"html"=>"text/html; charset=utf-8","js"=>"text/javascript; charset=utf-8","css"=>"text/css; charset=utf-8","json"=>"application/json; charset=utf-8","svg"=>"image/svg+xml","woff2"=>"font/woff2","woff"=>"font/woff","png"=>"image/png",_=>{error(request,404,"Файл не найден.");return;}};
     let Ok(mut bytes)=fs::read(&real)else{error(request,500,"Не удалось прочитать файл интерфейса.");return;};
-    if extension=="html"{let html=String::from_utf8_lossy(&bytes).replace("</head>","<script src=\"/server-config.js\"></script></head>");bytes=html.into_bytes();}
-    if request.method()==&Method::Head{bytes.clear();}
+    if relative=="browser-app.js"{
+        let mut script=format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};\n",config.offline_workstation).into_bytes();
+        script.append(&mut bytes);bytes=script;
+    }else if relative=="index.html"{
+        let html=String::from_utf8_lossy(&bytes).replace("</head>","<script defer src=\"/server-config.js\"></script></head>");
+        bytes=html.into_bytes();
+    }
     let _=request.respond(response(bytes,200,mime));
 }
 
@@ -236,9 +317,9 @@ pub fn run(root:&Path,config:Config,stop:Arc<AtomicBool>)->Result<(),String>{
 }
 pub fn run_with_ready(root:&Path,config:Config,stop:Arc<AtomicBool>,mode:&str,ready:Option<std::sync::mpsc::Sender<()>>)->Result<(),String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;config.validate()?;config.prepare_tls(&root)?;
-    let (state,_data_lock)=App::open(&root,&config)?;
-    let legacy=root.join("frontend").join("legacy").join("app.js");
-    if !legacy.is_file(){return Err(format!("В поставке отсутствует файл интерфейса IE11: {}. Распакуйте готовый серверный ZIP целиком.",legacy.display()));}
+    let state=Host::open(&root,&config)?;
+    let legacy=root.join("frontend").join("ui").join("db-exchange.js");
+    if !legacy.is_file(){return Err(format!("В поставке отсутствует файл интерфейса: {}. Распакуйте готовый серверный ZIP целиком.",legacy.display()));}
     let server=if config.tls{Server::https(&config.listen,SslConfig{certificate:fs::read(config::inside(&root,&config.certificate)?).map_err(|e|e.to_string())?,private_key:fs::read(config::inside(&root,&config.private_key)?).map_err(|e|e.to_string())?})}else{Server::http(&config.listen)}.map_err(|e|format!("Не удалось открыть {}: {e}. Проверьте, не занят ли порт.",config.listen))?;
     let runtime=Arc::new(crate::launcher::Runtime::create(&root,&config,mode)?);
     if let Some(ready)=ready { let _=ready.send(()); }

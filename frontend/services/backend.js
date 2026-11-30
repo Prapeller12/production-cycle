@@ -118,9 +118,9 @@
     if(!native())throw Error('Резервные копии доступны только в Windows-приложении.');
     return invoke('backup_create',{adminUserId:Number(adminUserId),adminPin});
   }
-  async function restoreBackup(fileName,adminUserId,adminPin){
+  async function restoreBackup(fileName,adminUserId,adminPin,expectedCreatedAt){
     if(!native())throw Error('Восстановление доступно только в Windows-приложении.');
-    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin});
+    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin,expectedCreatedAt});
   }
   async function networkStatus(){
     if(!native())return {enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
@@ -194,8 +194,11 @@
     };
   }
   async function saveStatisticsFile(name,text){if(!native())throw Error('Экспорт доступен в программе.');return invoke('save_statistics_file',{name,text});}
-  async function printStatistics(){if(!native())return window.print();return invoke('print_report');}
-  async function loadStatisticsPreferences(){if(!window.ProductionDesktop)throw Error('Персональные настройки доступны в текущем EXE.');return invoke('statistics_preferences_load');}
+  async function printStatistics(){
+    if(window.__TAURI__?.core?.invoke)return window.__TAURI__.core.invoke('print_report');
+    return window.print();
+  }
+  async function loadStatisticsPreferences(){if(!native())throw Error('Для персональных настроек нужен вход в программу.');return invoke('statistics_preferences_load');}
   async function saveStatisticsPreferences(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save',{settings,expectedRevision,ownerToken});}
   async function saveStatisticsPreferencesDraft(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save_draft',{settings,expectedRevision,ownerToken});}
   async function clearStatisticsPreferencesDraft(ownerToken){return invoke('statistics_preferences_clear_draft',{ownerToken});}

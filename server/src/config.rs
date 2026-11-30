@@ -15,6 +15,8 @@ pub struct Config {
     pub session_timeout_seconds: u64,
     #[serde(default)]
     pub allow_insecure_lan: bool,
+    #[serde(default)]
+    pub offline_workstation: bool,
 }
 
 pub fn io_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
@@ -71,11 +73,11 @@ impl Config {
             || public.query().is_some() || public.fragment().is_some() || public.port_or_known_default() != Some(listen.port()) {
             return Err("publicUrl должен задавать адрес сервера с тем же портом и протоколом, что listen/tls, без пути и пароля.".into());
         }
-        if !self.tls && !listen.ip().is_loopback() && !self.allow_insecure_lan {
-            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS; allowInsecureLan включается отдельно только для изолированной доверенной сети.".into());
+        if !self.tls && !listen.ip().is_loopback()  {
+            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS.".into());
         }
-        if self.max_clients != 3 || !(30..=3600).contains(&self.session_timeout_seconds) {
-            return Err("maxClients должен быть 3, sessionTimeoutSeconds — от 30 до 3600.".into());
+        if !(1..=15).contains(&self.max_clients) || !(30..=3600).contains(&self.session_timeout_seconds) {
+            return Err("maxClients должен быть от 1 до 15, sessionTimeoutSeconds — от 30 до 3600.".into());
         }
         Ok(())
     }
@@ -114,30 +116,5 @@ impl Config {
         fs::write(root.join("server.cer"), generated.der()).map_err(|e| e.to_string())?;
         println!("Создан сертификат server.cer. Для штатного HTTPS установите доверие к нему на клиентских ПК либо используйте сертификат вашей организации.");
         Ok(())
-    }
-    pub fn import_database(&self, root: &Path, source: &Path) -> Result<(), String> {
-        let dir = inside(root, &self.data_directory)?;
-        let _lock = lock_data(&dir)?;
-        let target = dir.join("production-cycle.db");
-        if target.try_exists().map_err(|e| e.to_string())? { return Err("Серверная база уже существует. Импорт не перезаписывает данные; используйте новую серверную папку.".into()); }
-        let source = source.canonicalize().map_err(|e| io_error("Не удалось открыть исходную базу", source, e))?;
-        let source_db = rusqlite::Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
-        let check: String = source_db.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-        if check != "ok" { return Err(format!("Исходная база не прошла проверку: {check}")); }
-        let temp = dir.join(format!("import-{}.db", uuid::Uuid::new_v4()));
-        let result = (|| {
-            let mut copy = rusqlite::Connection::open(&temp).map_err(|e| e.to_string())?;
-            rusqlite::backup::Backup::new(&source_db, &mut copy).map_err(|e| e.to_string())?
-                .run_to_completion(50, Duration::from_millis(10), None).map_err(|e| e.to_string())?;
-            drop(copy);
-            let db = crate::production::ProductionDb::open(&temp).map_err(|e| e.to_string())?;
-            let projects = db.list_projects().map_err(|e| e.to_string())?.len();
-            let users = db.list_audit_users()?.len(); drop(db);
-            fs::rename(&temp, &target).map_err(|e| io_error("Не удалось разместить серверную базу", &target, e))?;
-            println!("База перенесена. Проектов: {projects}; профилей: {users}. Исходная база сохранена без изменений.");
-            Ok(())
-        })();
-        if result.is_err() { let _ = fs::remove_file(&temp); }
-        result
     }
 }

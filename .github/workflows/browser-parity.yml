@@ -1,0 +1,170 @@
+name: Browser edition and Windows browser acceptance
+on:
+  push:
+    branches: [browser/full-db-parity-20261129]
+  pull_request:
+    branches: [feature/offline-db-exchange-20261124]
+  workflow_dispatch:
+concurrency:
+  group: windows-browser-and-desktop-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  vault-compatibility:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome131, firefox140]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
+      - name: Build and unpack the Windows browser server
+        shell: pwsh
+        run: |
+          cargo build --locked --release --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE){exit $LASTEXITCODE}
+          $work="$env:RUNNER_TEMP/startup-${{ matrix.browser }}"
+          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$work-stage" -Archive "$work.zip"
+          [IO.Compression.ZipFile]::ExtractToDirectory("$work.zip","$work/kit")
+      - name: Verify vault creation and restart with the previous browser generation
+        shell: pwsh
+        run: ./scripts/browser/test-older-startup.ps1 -Browser ${{ matrix.browser }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vault-${{ matrix.browser }}
+          path: ${{ runner.temp }}/startup-${{ matrix.browser }}/startup.json
+  native-regression:
+    uses: ./.github/workflows/secure-exchange.yml
+    with:
+      regression_only: true
+    permissions:
+      contents: read
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/cache/restore@v4
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: |
+            browser-schema9-${{ runner.os }}-
+            browser-server-windows-2022-
+      - name: Build browser server and run signed database tests
+        shell: pwsh
+        run: |
+          cargo test --locked --release --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache/save@v4
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Windows-x64
+          path: ${{ runner.temp }}/native-reference
+          run-id: 46237979995
+          github-token: ${{ github.token }}
+      - name: Unpack ZIP and the checksum-pinned desktop release
+        id: package
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase prepare
+      - name: Capture the four real desktop workspaces and create a signed reference file
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/browser/verify.ps1 -Phase desktop
+      - name: Verify remote HTTPS, restart and offline workstation
+        id: prepare
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./scripts/browser/verify.ps1 -Phase tls
+      - name: Check Microsoft Edge against the desktop EXE
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase edge
+      - name: Check Google Chrome against the desktop EXE
+        id: chrome
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase chrome
+      - name: Check Mozilla Firefox against the desktop EXE
+        id: firefox
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase firefox
+      - name: Retain Firefox diagnostics while other browsers run
+        if: ${{ !cancelled() && steps.firefox.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: firefox-diagnostics
+          path: dist/browser-evidence/firefox-*
+          retention-days: 3
+      - name: Check Yandex Browser against the desktop EXE
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase yandex
+      - name: Restore the Chrome download in the real desktop EXE
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase roundtrip
+      - name: Verify content, pagination and paper sizes of all twelve browser PDFs
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase pdf
+      - name: Keep diagnostics from unsuccessful browser checks
+        if: failure() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-diagnostics
+          path: dist/browser-evidence/*-error.*
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Verify and restore automatic backup after ten real minutes
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        timeout-minutes: 13
+        shell: pwsh
+        run: ./scripts/browser/verify.ps1 -Phase timer
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: browser-acceptance
+          path: dist/browser-evidence/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: dist/browser/*.zip
+          if-no-files-found: error
+      - name: Keep the test input when a browser check fails
+        if: failure() && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-package-under-test
+          path: dist/browser/*.zip
+          retention-days: 3

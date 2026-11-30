@@ -5,7 +5,7 @@
   "certificate": "tls/server.pem",
   "privateKey": "tls/server-key.pem",
   "dataDirectory": "server-data",
-  "maxClients": 3,
+  "maxClients": 15,
   "sessionTimeoutSeconds": 120,
   "allowInsecureLan": false
 }

@@ -54,6 +54,29 @@ fn write_json(path:&Path, value:&impl Serialize)->Result<(),String>{
     if bytes.len() as u64>MAX_BYTES{return Err("Файл настроек превышает 256 КиБ.".into())}
     crate::infrastructure::network::atomic_write(path,&bytes)
 }
+pub(crate) fn validate_export(name:&str,text:&str)->Result<(),String>{
+    let body=text.trim_start_matches('\u{feff}');
+    if name.ends_with(".json") {
+        let value:serde_json::Value=serde_json::from_str(body).map_err(|e|e.to_string())?;
+        let settings_type=value.get("type").and_then(|v|v.as_str())==Some("production-cycle-dashboard-settings");
+        let settings=settings_type && match value.get("version").and_then(|v|v.as_u64()) {
+            Some(1)=>true,
+            Some(2)=>{
+                let mut settings=value.get("settings").unwrap_or(&value).clone();
+                if let Some(object)=settings.as_object_mut(){object.remove("type");}
+                crate::statistics_preferences::validate_settings(&settings).is_ok()
+            },
+            _=>false,
+        };
+        let dataset=value.get("schemaVersion").and_then(|v|v.as_u64())==Some(1)
+            && value.get("projects").is_some_and(|v|v.is_array());
+        let archive=value.get("type").and_then(|v|v.as_str())==Some("production-cycle-dashboard-settings-archive")
+            && value.get("version").and_then(|v|v.as_u64())==Some(1)
+            && value.get("archive").is_some_and(|v|!v.is_null() && crate::statistics_preferences::validate_archive(v).is_ok());
+        if !settings&&!dataset&&!archive{return Err("Неизвестный формат экспорта статистики".into());}
+    }else if !name.ends_with(".csv") {return Err("Статистика экспортируется только в CSV или JSON".into());}
+    Ok(())
+}
 fn fingerprint(value:&str)->Result<String,String>{
     if value.len()!=16 || !value.bytes().all(|b|b.is_ascii_hexdigit()){return Err("У профиля отсутствует корректный отпечаток ключа.".into())}
     Ok(value.to_ascii_uppercase())
@@ -190,6 +213,7 @@ impl PreferenceStore {
 }
 
 impl StatisticsPreferences {
+    #[cfg(not(feature = "server"))]
     pub fn new(paths:&crate::infrastructure::portable::Paths,network:&crate::infrastructure::network::NetworkRuntime)->Self{
         let shared=network.preferences_root();
         let authoritative=shared.clone().unwrap_or_else(||paths.data.join("preferences"));

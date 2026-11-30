@@ -1,35 +1,35 @@
 'use strict';
-(function () {
-  if (!window.__PRODUCTION_SERVER__ || !window.__PRODUCTION_SERVER__.enabled) return;
-  var active = false;
-  function invoke(command, args) {
-    return new Promise(function (resolve, reject) {
-      var request = new XMLHttpRequest();
-      request.open('POST', '/api/invoke', true);
-      request.timeout = 45000;
-      request.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
-      request.setRequestHeader('X-Production-Request', '1');
-      request.onload = function () {
-        var response;
-        try { response = JSON.parse(request.responseText); } catch (_) { reject(Error('Сервер вернул некорректный ответ.')); return; }
-        if (request.status < 200 || request.status >= 300 || !response.ok) { reject(Error(response.error || 'Не удалось выполнить операцию.')); return; }
-        if (command === 'network_login') active = response.result.state === 'active';
-        if (command === 'network_status') active = response.result.active;
-        if (command === 'network_logout' || command === 'network_finish_eviction') active = false;
-        resolve(response.result);
-      };
-      request.onerror = function () { reject(Error('Нет соединения с сервером. Проверьте сеть и работу серверной программы.')); };
-      request.ontimeout = function () { reject(Error('Сервер не ответил вовремя. Проверьте подключение перед повторным сохранением.')); };
-      request.send(JSON.stringify({ command: command, args: args || {} }));
-    });
+(() => {
+  if(!window.__PRODUCTION_SERVER__?.enabled)return;
+  const headers={'Content-Type':'application/json','X-Production-Request':'1'};
+  const fullFileCommands=new Set(['exchange_preview','exchange_commit','exchange_bootstrap_preview','exchange_bootstrap_commit']);
+  function save(blob,name){
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=name;document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    return name;
   }
-  window.ProductionServer = { invoke: invoke };
-  window.addEventListener('pagehide', function () {
-    if (active && navigator.sendBeacon) navigator.sendBeacon('/api/logout', '');
-  });
-  window.addEventListener('unload', function () {
-    if (active && !navigator.sendBeacon) {
-      try { var request = new XMLHttpRequest(); request.open('POST', '/api/logout', false); request.send(''); } catch (_) {}
+  async function invoke(command,args={}){
+    if(command==='save_statistics_file'){
+      if(!/^[^/\\]+\.(csv|json)$/i.test(args.name))throw Error('Недопустимое имя статистического отчёта.');
+      await invoke('validate_statistics_export',args);
+      return save(new Blob(['\uFEFF',args.text.replace(/^\uFEFF+/,'')],{type:args.name.endsWith('.json')?'application/json':'text/csv;charset=utf-8'}),args.name);
     }
-  });
-}());
+    const download=command==='exchange_export';
+    const path=download?'/api/download':fullFileCommands.has(command)?'/api/exchange':'/api/invoke';
+    let reply;
+    try{reply=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers,body:JSON.stringify(download?args:{command,args})});}
+    catch{throw Error('Нет соединения с сервером. Проверьте подключение перед повторным сохранением.');}
+    if(download&&reply.ok){
+      const name=/filename="(ProductionCycle-[a-z0-9-]+\.pcdb)"/i.exec(reply.headers.get('Content-Disposition')||'')?.[1];
+      if(!name)throw Error('Сервер не передал имя файла базы.');
+      return save(await reply.blob(),name);
+    }
+    const body=await reply.json();
+    if(!reply.ok||!body.ok)throw Error(body.error||'Не удалось выполнить операцию.');
+    return body.result;
+  }
+  // Session cookies survive refresh and opening another tab. The explicit logout
+  // button and server-side inactivity timeout release the workstation.
+  window.ProductionServer={invoke};
+})();

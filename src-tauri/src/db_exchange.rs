@@ -12,7 +12,10 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(feature = "server"))]
 use tauri::State;
+#[cfg(feature = "server")]
+type State<'a, T> = &'a T;
 
 fn rows(c: &Connection, sql: &str, id: i64) -> R<Vec<String>> {
     let mut st = c.prepare(sql).map_err(err)?;
@@ -193,7 +196,7 @@ fn validate_route(shared: bool, kind: &str, sending: bool) -> R<()> {
         Err("Этот тип передачи предназначен для другого рабочего места. Проверьте сетевой или автономный режим запуска.".into())
     }
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_export(
     pin: String,
     passphrase: String,
@@ -781,7 +784,7 @@ fn profile_plan(
     Ok(json!(image.add_missing_profiles(c)?))
 }
 
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_preview(
     data: String,
     passphrase: String,
@@ -819,7 +822,7 @@ pub fn exchange_preview(
         Ok(v)
     })
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_commit(
     data: String,
     passphrase: String,
@@ -873,7 +876,7 @@ pub fn exchange_commit(
         tx.commit().map_err(err)?;
         drop(c);
         let mut result = result;
-        if let Err(e) = db.create_backup("exchange") {
+        if let Err(e) = db.backup_after_change("exchange") {
             result["backupWarning"] = json!(e);
         }
         Ok(result)
@@ -892,7 +895,7 @@ fn empty_destination(c: &Connection) -> R<()> {
     }
     Ok(())
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_bootstrap_preview(
     data: String,
     passphrase: String,
@@ -924,7 +927,7 @@ fn seed(tx: &Transaction, p: &Packet, shared: bool, admin_id: i64, pin: &str) ->
     audit::authenticate_admin(tx, admin_id, pin)?;
     crate::exchange_database::Image::bind_workstation(tx, p, shared)
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_bootstrap_commit(
     data: String,
     passphrase: String,
@@ -997,7 +1000,7 @@ fn add_note(
     .map_err(err)?;
     Ok(("applied", "Примечание добавлено отдельной записью.".into()))
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_notes(
     project: i64,
     stage: String,
@@ -1024,7 +1027,7 @@ pub fn exchange_notes(
         .collect()
     })
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_add_note(
     project: i64,
     stage: String,
@@ -1090,7 +1093,7 @@ pub fn exchange_add_note(
         Ok(())
     })
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_reviews(
     db: State<ProductionDb>,
     session: State<LocalSession>,
@@ -1106,7 +1109,7 @@ pub fn exchange_reviews(
         for row in rows{let(id,body,reason)=row.map_err(err)?;let s:Signed=serde_json::from_str(&body).map_err(err)?;let snapshot=loaded(&c,id)?;
             out.push(json!({"project":snapshot.project.name,"stage":s.change.stage,"op":s.change,"server":field(&snapshot,&s.change)?,"revision":snapshot.base_revision,"reason":reason}));}Ok(out)})
 }
-#[tauri::command]
+#[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_resolve(
     op: String,
     revision: String,
