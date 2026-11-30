@@ -12,6 +12,37 @@ permissions:
   contents: read
   actions: read
 jobs:
+  vault-compatibility:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome131, firefox140]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server/target
+          key: browser-dependencies-${{ runner.os }}-${{ hashFiles('server/Cargo.toml', 'server/Cargo.lock', '.cargo/config.toml') }}
+      - name: Build and unpack the Windows browser server
+        shell: pwsh
+        run: |
+          cargo build --locked --release --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE){exit $LASTEXITCODE}
+          $work="$env:RUNNER_TEMP/startup-${{ matrix.browser }}"
+          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$work-stage" -Archive "$work.zip"
+          [IO.Compression.ZipFile]::ExtractToDirectory("$work.zip","$work/kit")
+      - name: Verify vault creation and restart with the previous browser generation
+        shell: pwsh
+        run: ./scripts/browser/test-older-startup.ps1 -Browser ${{ matrix.browser }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vault-${{ matrix.browser }}
+          path: ${{ runner.temp }}/startup-${{ matrix.browser }}/startup.json
   native-regression:
     uses: ./.github/workflows/secure-exchange.yml
     with:

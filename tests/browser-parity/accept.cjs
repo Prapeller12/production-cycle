@@ -59,13 +59,20 @@ async function run(name,binary,puppeteer){
         errors.push(response.status()+' '+resource.pathname);
       }
     });
+    step='vault creation';
     await page.goto(url);await page.waitForSelector('#phrase');
-    await fill(page,'#phrase','QAWorkspaceOnly731947');await fill(page,'#confirm','QAWorkspaceOnly731947');await click(page,'form button');
+    const phrase='Проверка базы 731947+&=';
+    assert.equal(await page.$eval('form', f=>f.method),'post');
+    await fill(page,'#phrase',phrase);await fill(page,'#confirm',phrase+'x');
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),click(page,'form button')]);
+    await page.waitForSelector('output[role=alert]');
+    assert.match(await page.$eval('output',e=>e.textContent),/совпадать/);
+    assert.equal(await page.$eval('#phrase',e=>e.value),'');
+    await fill(page,'#phrase',phrase);await fill(page,'#confirm',phrase);
+    await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),click(page,'form button')]);
     step='bootstrap';
     await page.waitForSelector('#xdbFirstImport',{visible:true});
-    if(name==='firefox'){
-      for(let i=0;i<2;i++){await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('#xdbFirstImport',{visible:true})}
-    }
+    for(let i=0;i<2;i++){await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('#xdbFirstImport',{visible:true});assert.equal(await page.$('#confirm'),null);}
     await click(page,'#xdbFirstImport');
     await (await page.$('#xdbFile')).uploadFile(source);await fill(page,'#xdbPass',filePass);await click(page,'#xdbInspect');
     await page.waitForSelector('[data-admin]');await click(page,'[data-trust]');await fill(page,'#xdbPin','000000');await click(page,'#xdbGo');

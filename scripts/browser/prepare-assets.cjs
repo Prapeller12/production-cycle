@@ -24,6 +24,7 @@ function prepareAssets(frontend) {
   if (!styles.length || !scripts.length) throw Error('No desktop styles or scripts in frontend/index.html');
   if (styles.some(source => /<\/style/i.test(source))) throw Error('Unexpected style terminator');
   html = html.replace('</head>', () => '<style>\n' + styles.join('\n') + '\n</style>\n</head>');
+  html = html.replace(/<body([^>]*)>/, '$&<noscript><p role="alert">Хранилище открыто. Для работы с реестром включите JavaScript в браузере и обновите эту страницу.</p></noscript>');
   html = html.replace('</body>', '<script defer src="/browser-app.js"></script>\n</body>');
   fs.writeFileSync(path.join(frontend, 'browser.html'), html);
   fs.writeFileSync(path.join(frontend, 'browser-app.js'), scripts.join('\n;\n'));
