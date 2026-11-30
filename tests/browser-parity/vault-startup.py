@@ -1,5 +1,5 @@
 """Exercise the packaged Windows host with an actual older browser and its WebDriver."""
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 from urllib.request import urlopen
 from selenium import webdriver
@@ -12,7 +12,7 @@ from selenium.webdriver.firefox.service import Service as FirefoxService
 
 family, binary, driver, folder, report = sys.argv[1:]
 kit = Path(folder)
-url = 'http://127.0.0.1:8080/'
+url = os.environ.get('CYCLE_VAULT_TEST_URL', 'http://127.0.0.1:8080/')
 exe = str(kit / 'production-cycle-server.exe')
 def start():
     host = subprocess.Popen([exe, '--root', str(kit), '--serve'])
