@@ -20,7 +20,7 @@ async function until(fn,description,timeout=45000){
   }
   throw Error('Timed out waiting for '+description);
 }
-async function open(){
+async function open(previousPhrase){
   const socket=net.createServer();
   await new Promise(r=>socket.listen(0,'127.0.0.1',r));
   const port=socket.address().port;
@@ -29,8 +29,12 @@ async function open(){
   const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test'],
     {cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:status,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+port}});
   const start=Date.now();
+  const unlock=previousPhrase ? spawn('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'unlock-test-window.ps1'),'-Existing'],{
+    env:{...process.env,PC_TEST_WINDOW_PHRASE:previousPhrase},stdio:'inherit'
+  }) : null;
   let browser;
   const stop=async()=>{
+    if(unlock?.exitCode===null)unlock.kill();
     if(browser)await browser.close().catch(()=>{});
     if(child.exitCode===null)spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{timeout:15000,stdio:'ignore'});
     await until(()=>child.exitCode!==null||child.signalCode!==null,'native process exit');
@@ -116,6 +120,39 @@ async function login(run,id,pin){
     const events=await run.invoke('audit_list_events',{projectId});
     assert.equal(events.find(e=>e.eventId===signed.changeEventId).keyFingerprint,reviewer.keyFingerprint);
   }finally{await run.stop();}
-  fs.writeFileSync(path.join(proof,'offline-transfer-and-timer.json'),JSON.stringify({stageCounts:counts,profileCount:2,observedSeconds:observed,backupRestored:true,automaticRestart:true,signedAfterRestart:true},null,2));
+  fs.renameSync(data,path.join(path.dirname(root),'offline-full-transfer-test'));
+  fs.mkdirSync(data,{recursive:true});
+  fs.copyFileSync(path.join(fixtures,'prior.db'),path.join(data,'production-cycle.db'));
+  run=await open('Previous fixture 837492');
+  try{
+    const {page,invoke}=run;
+    await page.locator('#newAuditUserName').fill('Администратор старого хранилища');
+    await page.locator('#newAuditUserPin').fill(pin);
+    await page.locator('#newAuditUserPinConfirm').fill(pin);
+    await page.locator('#createAuditUserBtn').click();
+    await page.locator('#personalPinBtn').waitFor();
+    await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
+    await page.evaluate(()=>{document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
+    await page.locator('#xdbImportTab').click();
+    await page.locator('#xdbFile').setInputFiles(path.join(fixtures,'desktop.db'));
+    await page.locator('#xdbInspect').click();
+    await page.locator('[data-trust]').check();
+    await page.locator('#xdbPlan').click();
+    await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('База ещё не изменена'));
+    assert.equal((await invoke('production_list_projects')).length,0);
+    await page.locator('#xdbPin').fill(pin);
+    await page.locator('#xdbComment').fill('Подписанное обновление автономной базы');
+    await page.locator('#xdbGo').click();
+    await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Приём записан'));
+    assert.deepEqual((await invoke('production_list_projects')).map(p=>p.stageCount).sort((a,b)=>a-b),[15,34,51]);
+  } finally { await run.stop(); }
+  run=await open();
+  try{
+    const user=(await run.invoke('audit_list_users')).find(u=>u.role==='admin');
+    assert.ok(user);
+    await login(run,user.id,pin);
+    assert.equal((await run.invoke('production_list_projects')).length,3);
+  }finally { await run.stop(); }
+  fs.writeFileSync(path.join(proof,'offline-transfer-and-timer.json'),JSON.stringify({stageCounts:counts,profileCount:2,observedSeconds:observed,backupRestored:true,automaticRestart:true,signedAfterRestart:true,legacyPhraseOnce:true,updateAfterSigning:true},null,2));
   console.log('Native SQLite transfer, PIN after restart, and verified periodic backup passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

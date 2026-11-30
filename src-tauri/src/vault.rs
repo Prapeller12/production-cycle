@@ -367,7 +367,7 @@ mod encryption_tests {
 const AUTOMATIC_MARKER: &[u8] = b"production-cycle-dpapi-v1";
 
 /// A zero-length file left before the first successful creation contains no database.
-pub fn store_file_has_data(db: &Path) -> Result<bool, String> {
+pub fn store_file_has_data(db: &Path) -> Result<bool> {
     let has_data = match fs::metadata(db) {
         Ok(info) if info.is_file() => info.len() > 0,
         Ok(_) => return Err("Путь рабочей базы должен указывать на файл.".into()),
@@ -381,7 +381,7 @@ pub fn store_file_has_data(db: &Path) -> Result<bool, String> {
     Ok(has_data)
 }
 
-pub fn uses_windows_key(db: &Path) -> Result<bool,String> {
+pub fn uses_windows_key(db: &Path) -> Result<bool> {
     match fs::read(db.with_extension("cipher-v1")) {
         Ok(marker) => Ok(marker == AUTOMATIC_MARKER),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -389,7 +389,7 @@ pub fn uses_windows_key(db: &Path) -> Result<bool,String> {
     }
 }
 
-pub fn remember_windows_key(db: &Path) -> Result<(),String> {
+pub fn remember_windows_key(db: &Path) -> Result<()> {
     if !uses_windows_key(db)? {
         crate::infrastructure::network::atomic_write(&db.with_extension("cipher-v1"),AUTOMATIC_MARKER)?;
     }
