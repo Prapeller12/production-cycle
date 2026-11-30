@@ -21,11 +21,11 @@ impl Host {
         if !config::local_path(&data){return Err("Хранилище сервера должно быть на локальном диске.".into());}
         let db = data.join("production-cycle.db");
         let key = data.join("vault-key.dpapi");
-        let has_data = crate::vault::browser_file_has_data(&db)?;
+        let has_data = crate::vault::store_file_has_data(&db)?;
         let mut host = Self { app: None, data, _lock: lock, form_token: uuid::Uuid::new_v4(),
                               failures: 0, since: Instant::now() };
         if key.try_exists().map_err(|e|e.to_string())? {
-            crate::vault::unlock_browser(&db, crate::windows_key::load(&key)?)?;
+            crate::vault::unlock_store(&db, crate::windows_key::load(&key)?)?;
         } else if crate::vault::uses_windows_key(&db)? {
             return Err("Отсутствует vault-key.dpapi для зашифрованной базы. Восстановите его из копии этой установки под прежней учётной записью Windows либо перенесите полную выгрузку в отдельную установку.".into());
         } else if has_data && !crate::vault::plaintext(&db) {
@@ -36,7 +36,7 @@ impl Host {
             OsRng.try_fill_bytes(&mut *random).map_err(|e|e.to_string())?;
             let secret = Zeroizing::new(STANDARD.encode(&random[..]));
             crate::windows_key::save(&key, &secret)?;
-            crate::vault::unlock_browser(&db, secret)?;
+            crate::vault::unlock_store(&db, secret)?;
         }
         host.app = Some(App::open(host.data.clone(), config)?);
         crate::vault::remember_windows_key(&db)?;
@@ -45,8 +45,8 @@ impl Host {
     fn unlock(&mut self, config:&Config, phrase:Zeroizing<String>)->Result<(),String>{
         if self.app.is_some(){return Ok(());}
         let path=self.data.join("production-cycle.db");
-        if !crate::vault::browser_file_has_data(&path)? {return Err("Исходная база исчезла. Перезапустите сервер после восстановления файла.".into());}
-        crate::vault::unlock_browser(&path,phrase.clone())?;
+        if !crate::vault::store_file_has_data(&path)? {return Err("Исходная база исчезла. Перезапустите сервер после восстановления файла.".into());}
+        crate::vault::unlock_store(&path,phrase.clone())?;
         crate::windows_key::save(&self.data.join("vault-key.dpapi"), &phrase)?;
         let app=App::open(self.data.clone(),config)?;
         crate::vault::remember_windows_key(&path)?;

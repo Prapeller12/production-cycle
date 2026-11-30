@@ -11,7 +11,7 @@ pub fn load(path: &Path) -> Result<Zeroizing<String>, String> {
 
 pub fn save(path: &Path, secret: &str) -> Result<(), String> {
     let wrapped = transform(secret.as_bytes(), true)?;
-    crate::http::atomic_write(path, &wrapped)
+    crate::infrastructure::network::atomic_write(path, &wrapped)
 }
 
 #[cfg(windows)]

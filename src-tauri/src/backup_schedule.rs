@@ -10,7 +10,7 @@ pub(crate) struct BackupSchedule {
 }
 
 impl BackupSchedule {
-    pub(crate) fn start(db: Arc<ProductionDb>) -> Result<Self, String> {
+    pub(crate) fn start(db: ProductionDb) -> Result<Self, String> {
         let (stop, receiver) = mpsc::channel();
         let last_error = Arc::new(Mutex::new(None));
         let errors = Arc::clone(&last_error);
@@ -33,6 +33,12 @@ impl BackupSchedule {
 
 impl Drop for BackupSchedule {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl BackupSchedule {
+    pub(crate) fn stop(&mut self) {
         self.stop.take();
         if let Some(worker) = self.thread.take() { let _ = worker.join(); }
     }

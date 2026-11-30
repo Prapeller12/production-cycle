@@ -4,16 +4,17 @@ const {spawn,execFileSync}=require('node:child_process'), net=require('node:net'
 const pause=n=>new Promise(r=>setTimeout(r,n));
 async function until(f,title,ms=150000){const end=Date.now()+ms;while(Date.now()<end){const x=await f();if(x)return x;await pause(200)}throw Error('Timeout: '+title)}
 async function port(){const server=net.createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const p=server.address().port;await new Promise(r=>server.close(r));return p}
+const standalone=process.env.CYCLE_QA_AUTOMATIC==='1';
 const [root,mode,work]=process.argv.slice(2),isShared=mode==='shared',pin='729418',pass='QAFileTransfer729418';
 const run=async()=>{
  const p=await port();const secret='AQPrivateStore'+Math.random().toString(36).slice(2);
  const report=path.join(work,mode+'-startup.json');
- const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p+' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'}});
- const unlock=spawn('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'unlock-test-window.ps1')],{env:{...process.env,PC_TEST_WINDOW_PHRASE:secret},stdio:'inherit'});
- const unlockExit=new Promise(r=>unlock.on('exit',r));
+ const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared||standalone?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p+' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'}});
+ const unlock=standalone?null:spawn('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'unlock-test-window.ps1')],{env:{...process.env,PC_TEST_WINDOW_PHRASE:secret},stdio:'inherit'});
+ const unlockExit=unlock?new Promise(r=>unlock.on('exit',r)):Promise.resolve(0);
  let browser,page;
  try{
-  assert.equal(await unlockExit,0,'unlock dialog');console.log('Native unlock submitted: '+mode);
+  assert.equal(await unlockExit,0,'unlock dialog');
   await until(async()=>{try{return (await fetch('http://127.0.0.1:'+p+'/json/version',{signal:AbortSignal.timeout(1000)})).ok}catch{return false}},'WebView2 port');console.log('Packaged WebView connected: '+mode);
   browser=await chromium.connectOverCDP('http://127.0.0.1:'+p);
   page=await until(()=>browser.contexts()[0]?.pages().find(x=>x.url().includes('production.localhost')||x.url().includes('production://localhost')),'native page');
@@ -211,6 +212,6 @@ const run=async()=>{
   if(browser)await browser.close();
   // Runner is single-use and contains only the application processes started by this test.
   try{execFileSync('taskkill',['/T','/F','/IM','production-cycle.exe'],{stdio:'ignore'})}catch{}
-  if(!child.killed)child.kill();if(!unlock.killed)unlock.kill()
+  if(!child.killed)child.kill();if(unlock&&!unlock.killed)unlock.kill()
  }
 };run().catch(e=>{console.error(e);process.exitCode=1});

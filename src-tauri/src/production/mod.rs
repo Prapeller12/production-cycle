@@ -2,7 +2,7 @@ use chrono::{Local, NaiveDate};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 #[cfg(not(feature = "server"))]
 use tauri::State;
 #[cfg(not(feature = "server"))]
@@ -182,8 +182,10 @@ pub struct DictionaryEntry { pub value:String, pub usage_count:usize, pub projec
 #[serde(rename_all = "camelCase")]
 pub struct DictionaryReplaceResult { pub affected_project_rows:usize, pub affected_stage_rows:usize }
 
+#[derive(Clone)]
 pub struct ProductionDb {
-    pub(crate) conn: Mutex<Connection>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
+    pub(crate) fixed_backups: bool,
     pub(crate) backup_dir: Option<PathBuf>,
 }
 fn has_unique_order_index(conn:&Connection)->Result<bool>{
@@ -254,13 +256,14 @@ impl ProductionDb {
         let conn=crate::vault::open(path, OpenFlags::default()).map_err(ProductionError::Validation)?;
         ensure_supported_schema(&conn)?;
         if backup_dir_override.is_none(){if let Some(parent)=path.parent(){crate::vault::protect_backup_history(&parent.join("backups")).map_err(ProductionError::Validation)?;}}
+        let fixed_backups = cfg!(feature = "server") || (cfg!(feature = "local-desktop") && backup_dir_override.is_none());
         let backup_dir=backup_dir_override.or_else(||path.parent().map(|parent|parent.join("backups")));
         if existed&&schema_needs_migration(&conn)?{
-            if let Some(dir)=backup_dir.as_deref(){crate::backup::create_backup_from_connection(&conn,dir,"before-migration",true).map_err(ProductionError::Validation)?;}
+            if let Some(dir)=backup_dir.as_deref(){crate::backup::create_backup_from_connection(&conn,dir,"before-migration",fixed_backups,true).map_err(ProductionError::Validation)?;}
         }
         initialize_schema(&conn)?;
         crate::vault::mark_store(path).map_err(ProductionError::Validation)?;
-        Ok(Self{conn:Mutex::new(conn),backup_dir})
+        Ok(Self{conn:Arc::new(Mutex::new(conn)),fixed_backups,backup_dir})
     }
     pub(crate) fn export_database(&self,path:&Path)->Result<()> {
         if path.exists(){std::fs::remove_file(path).map_err(|e|ProductionError::Validation(e.to_string()))?;}
@@ -280,7 +283,7 @@ impl ProductionDb {
     pub(crate) fn memory() -> Result<Self> {
         let conn=Connection::open_in_memory()?;
         initialize_schema(&conn)?;
-        Ok(Self{conn:Mutex::new(conn),backup_dir:None})
+        Ok(Self{conn:Arc::new(Mutex::new(conn)),fixed_backups:false,backup_dir:None})
     }
     pub fn save_snapshot(&self, snapshot:&ProductionSnapshot) -> Result<i64> {
         let validation=validate_snapshot(snapshot)?;
@@ -533,7 +536,7 @@ mod tests{
     #[test]fn project_list_has_progress_and_latest_metadata(){let db=ProductionDb::memory().unwrap();db.save_snapshot(&sample()).unwrap();let list=db.list_projects().unwrap();assert_eq!(list.len(),1);assert_eq!(list[0].order_no,"916");assert_eq!(list[0].stage_count,2);assert_eq!(list[0].done_count,1);assert_eq!(list[0].done_percent,50);}
     #[test]fn deadline_control_combines_projects_and_excludes_completed_stages(){let db=ProductionDb::memory().unwrap();let mut first=sample();first.stages[0].deadline="2026-09-07".into();first.stages[0].status=StageStatus::Hold;first.stages[1].status=StageStatus::Done;db.save_snapshot(&first).unwrap();let mut second=sample();second.project.order_no="917".into();second.project.name="Второй проект".into();second.stages[0].uid="c".into();second.stages[0].seq=1;second.stages[0].deadline="2026-09-12".into();second.stages.truncate(1);db.save_snapshot(&second).unwrap();let items=db.list_deadline_control(NaiveDate::from_ymd_opt(2026,9,8).unwrap()).unwrap();assert_eq!(items.len(),2);assert_eq!(items[0].risk_group,"held_overdue");assert_eq!(items[0].order_no,"916");assert_eq!(items[0].days_remaining,-1);assert_eq!(items[1].risk_group,"next_7_days");assert_eq!(items[1].order_no,"917");assert_eq!(items[1].days_remaining,4);assert!(items.iter().all(|item|item.stage_uid!="b"));}
     #[test]fn duplicate_order_numbers_are_distinct_and_resave_by_database_id(){let db=ProductionDb::memory().unwrap();let mut first=sample();first.project.name="Проект А".into();let first_id=db.save_snapshot(&first).unwrap();let mut second=sample();second.project.name="Проект Б".into();let second_id=db.save_snapshot(&second).unwrap();assert_ne!(first_id,second_id);assert_eq!(db.list_projects().unwrap().len(),2);assert_eq!(db.load_snapshot_by_id(first_id).unwrap().unwrap().project.name,"Проект А");assert_eq!(db.load_snapshot_by_id(second_id).unwrap().unwrap().project.name,"Проект Б");first=db.load_snapshot_by_id(first_id).unwrap().unwrap();first.project.name="Проект А — изменён".into();assert_eq!(db.save_snapshot(&first).unwrap(),first_id);assert_eq!(db.list_projects().unwrap().len(),2);assert_eq!(db.load_snapshot_by_id(first_id).unwrap().unwrap().project.name,"Проект А — изменён");assert_eq!(db.load_snapshot_by_id(second_id).unwrap().unwrap().project.name,"Проект Б");}
-    #[test]fn legacy_unique_order_schema_migrates_without_losing_project(){let conn=Connection::open_in_memory().unwrap();conn.execute_batch("CREATE TABLE production_cycle(id INTEGER PRIMARY KEY AUTOINCREMENT,order_no TEXT NOT NULL UNIQUE,root_reg_number TEXT NOT NULL,name TEXT NOT NULL,initiator TEXT NOT NULL,executor TEXT NOT NULL,enterprise TEXT NOT NULL,start_date TEXT NOT NULL,deadline TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);INSERT INTO production_cycle(order_no,root_reg_number,name,initiator,executor,enterprise,start_date,deadline,created_at,updated_at) VALUES('916','916','Старый проект','И','И','П','2026-09-01','2026-09-30','2026-09-01','2026-09-01');").unwrap();initialize_schema(&conn).unwrap();assert!(!has_unique_order_index(&conn).unwrap());let db=ProductionDb{conn:Mutex::new(conn),backup_dir:None};let new_id=db.save_snapshot(&sample()).unwrap();let list=db.list_projects().unwrap();assert_eq!(list.len(),2);assert!(list.iter().any(|p|p.name=="Старый проект"));assert_eq!(db.load_snapshot_by_id(new_id).unwrap().unwrap().project.name,"Изделие");}
+    #[test]fn legacy_unique_order_schema_migrates_without_losing_project(){let conn=Connection::open_in_memory().unwrap();conn.execute_batch("CREATE TABLE production_cycle(id INTEGER PRIMARY KEY AUTOINCREMENT,order_no TEXT NOT NULL UNIQUE,root_reg_number TEXT NOT NULL,name TEXT NOT NULL,initiator TEXT NOT NULL,executor TEXT NOT NULL,enterprise TEXT NOT NULL,start_date TEXT NOT NULL,deadline TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);INSERT INTO production_cycle(order_no,root_reg_number,name,initiator,executor,enterprise,start_date,deadline,created_at,updated_at) VALUES('916','916','Старый проект','И','И','П','2026-09-01','2026-09-30','2026-09-01','2026-09-01');").unwrap();initialize_schema(&conn).unwrap();assert!(!has_unique_order_index(&conn).unwrap());let db=ProductionDb{conn:Arc::new(Mutex::new(conn)),fixed_backups:false,backup_dir:None};let new_id=db.save_snapshot(&sample()).unwrap();let list=db.list_projects().unwrap();assert_eq!(list.len(),2);assert!(list.iter().any(|p|p.name=="Старый проект"));assert_eq!(db.load_snapshot_by_id(new_id).unwrap().unwrap().project.name,"Изделие");}
     #[test]fn dictionary_merges_case_variants_in_all_enterprise_fields(){let db=ProductionDb::memory().unwrap();let mut a=sample();a.stages.truncate(1);a.project.enterprise="ООО \"фрегат\"".into();a.stages[0].addressees="ООО \"фрегат\"".into();db.save_snapshot(&a).unwrap();let mut b=sample();b.stages.truncate(1);b.project.order_no="917".into();b.project.enterprise="ООО \"Фрегат\"".into();b.stages[0].addressees="ООО \"Фрегат\"".into();db.save_snapshot(&b).unwrap();let before=db.list_dictionary(DictionaryKind::Enterprise).unwrap();assert_eq!(before.len(),2);let result=db.replace_dictionary_value(DictionaryKind::Enterprise,"ООО \"фрегат\"","ООО \"Фрегат\"").unwrap();assert_eq!(result.affected_project_rows,1);assert_eq!(result.affected_stage_rows,1);let after=db.list_dictionary(DictionaryKind::Enterprise).unwrap();assert_eq!(after,vec![DictionaryEntry{value:"ООО \"Фрегат\"".into(),usage_count:4,project_count:2}]);assert_eq!(db.load_snapshot("916").unwrap().unwrap().project.enterprise,"ООО \"Фрегат\"");}
     #[test]fn status_is_derived(){let today=NaiveDate::from_ymd_opt(2026,9,8).unwrap();let start=NaiveDate::from_ymd_opt(2026,9,1).unwrap();let deadline=NaiveDate::from_ymd_opt(2026,9,7).unwrap();assert_eq!(visual_status(StageStatus::Work,today,start,deadline),StageVisualStatus::Overdue);assert_eq!(visual_status(StageStatus::Done,today,start,deadline),StageVisualStatus::Done);}
     #[test]fn report_contains_management_risks(){let mut s=sample();s.project.deadline="2026-09-07".into();s.stages[0].status=StageStatus::Hold;s.stages[0].deadline="2026-09-07".into();let today=NaiveDate::from_ymd_opt(2026,9,8).unwrap();let r=build_report(&s,today).unwrap();assert_eq!(r.overdue_held,1);assert_eq!(r.project_days,-1);assert!(r.project_overdue);assert_eq!(r.status,StageVisualStatus::Work);}

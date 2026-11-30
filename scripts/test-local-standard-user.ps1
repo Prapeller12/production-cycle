@@ -20,7 +20,9 @@ try{
  Copy-Item (Join-Path $PSScriptRoot 'launch-limited-token.cs') (Join-Path $root 'network-standard-user-probe.cs')
  $env:PRODUCTION_CYCLE_SMOKE_REPORT=Join-Path $root 'native-standard-user.json'
  [LimitedLaunch]::Configure($name,$secret);$configured=$true
- $process=[LimitedLaunch]::Start((Join-Path $root 'ProductionCycle/production-cycle.exe'),'--smoke-test',$root)
+ $exe=Join-Path $root 'production-cycle.exe'
+ if(!(Test-Path -LiteralPath $exe)){$exe=Join-Path $root 'ProductionCycle/production-cycle.exe'}
+ $process=[LimitedLaunch]::Start($exe,'--smoke-test',$root)
  $end=[DateTime]::UtcNow.AddSeconds(200)
  while(-not $process.HasExited -and [DateTime]::UtcNow -lt $end){Start-Sleep -Milliseconds 250}
  if(-not $process.HasExited){Stop-Process -Id $process.Id -Force;throw 'Standard-account EXE timed out'}

@@ -2,12 +2,14 @@
 
 mod config;
 mod sessions;
+#[path="../../src-tauri/src/backup_schedule.rs"]
 mod backup_schedule;
 mod http;
 mod service;
 mod launcher;
 mod excel_import;
 mod vault;
+#[path="../../src-tauri/src/windows_key.rs"]
 mod windows_key;
 #[path = "../../src-tauri/src/exchange_core.rs"]
 mod exchange_core;

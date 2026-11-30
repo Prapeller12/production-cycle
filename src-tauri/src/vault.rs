@@ -35,9 +35,9 @@ pub fn unlock(_confirm_new: bool) -> Result<()> {
     Err("Нативный комплект предназначен для Windows.".into())
 }
 
-/// The browser server accepts this phrase only from an operator on loopback.
-#[cfg(feature="server")]
-pub fn unlock_browser(path: &Path, phrase: Zeroizing<String>) -> Result<()> {
+/// Check an existing SQLCipher file before installing the secret for this process.
+#[cfg(any(feature="server", feature="local-desktop"))]
+pub fn unlock_store(path: &Path, phrase: Zeroizing<String>) -> Result<()> {
     validate_phrase(&phrase)?;
     if path.is_file() && !plaintext(path) && fs::metadata(path).map_err(|e|e.to_string())?.len() > 0 {
         keyed(path, OpenFlags::SQLITE_OPEN_READ_ONLY, Some(&phrase))?;
@@ -361,5 +361,55 @@ mod encryption_tests {
                 .unwrap(),
             value
         );
+    }
+}
+
+const AUTOMATIC_MARKER: &[u8] = b"production-cycle-dpapi-v1";
+
+/// A zero-length file left before the first successful creation contains no database.
+pub fn store_file_has_data(db: &Path) -> Result<bool, String> {
+    let has_data = match fs::metadata(db) {
+        Ok(info) if info.is_file() => info.len() > 0,
+        Ok(_) => return Err("Путь рабочей базы должен указывать на файл.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.to_string()),
+    };
+    let marker = db.with_extension("cipher-v1");
+    if marker.try_exists().map_err(|e|e.to_string())? && (!has_data || plaintext(db)) {
+        return Err("Ранее зашифрованная база исчезла или заменена. Восстановите проверенную копию.".into());
+    }
+    Ok(has_data)
+}
+
+pub fn uses_windows_key(db: &Path) -> Result<bool,String> {
+    match fs::read(db.with_extension("cipher-v1")) {
+        Ok(marker) => Ok(marker == AUTOMATIC_MARKER),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn remember_windows_key(db: &Path) -> Result<(),String> {
+    if !uses_windows_key(db)? {
+        crate::infrastructure::network::atomic_write(&db.with_extension("cipher-v1"),AUTOMATIC_MARKER)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod automatic_store_tests {
+    use super::*;
+    #[test]
+    fn unfinished_first_creation_and_truncated_encrypted_store_are_distinct() {
+        let dir=tempfile::tempdir().unwrap();
+        let db=dir.path().join("production-cycle.db");
+        assert!(!store_file_has_data(&db).unwrap());
+        fs::write(&db,b"").unwrap();
+        assert!(!store_file_has_data(&db).unwrap());
+        remember_windows_key(&db).unwrap();
+        assert!(uses_windows_key(&db).unwrap());
+        assert!(store_file_has_data(&db).is_err());
+        fs::remove_file(&db).unwrap();
+        assert!(store_file_has_data(&db).is_err());
     }
 }

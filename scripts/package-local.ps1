@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$FixedRuntimePath,[string]$OutputPath='./dist/local')
+param([Parameter(Mandatory=$true)][string]$FixedRuntimePath,[string]$OutputPath='./dist/local',[switch]$OfflineParity)
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 $runtime=(Resolve-Path $FixedRuntimePath).Path
@@ -19,9 +19,18 @@ Copy-Item "$runtime/*" "$root/runtime/webview2" -Recurse
 $sample=Get-Content "$source/server/resources/project-import-template.json" -Raw | ConvertFrom-Json
 [IO.File]::WriteAllBytes((Join-Path "$root/samples" $sample.fileName),[Convert]::FromBase64String($sample.base64))
 [IO.File]::WriteAllText("$root/app/start.cmd","@echo off`r`nstart `"`" `"%~dp0..\production-cycle.exe`"`r`n",[Text.Encoding]::ASCII)
+if($OfflineParity){
+ [IO.File]::WriteAllText("$root/Инструкция.txt",[IO.File]::ReadAllText("$source/docs/local/offline-release.txt"),[Text.UTF8Encoding]::new($true))
+ [IO.File]::WriteAllText("$root/BUILD.txt",$env:GITHUB_SHA,[Text.Encoding]::ASCII)
+}
 $manifest=@{format='production-cycle-local-package-v1';architecture='local-exe';commit=$env:GITHUB_SHA;runtime=(Get-Content "$source/config/webview-runtime.json" -Raw | ConvertFrom-Json).version;files=@()}
 Get-ChildItem $root -Recurse -File | Sort-Object FullName | ForEach-Object {$manifest.files+=@{path=[IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant();bytes=$_.Length}}
 $manifest | ConvertTo-Json -Depth 6 | Set-Content "$root/package-manifest.json" -Encoding utf8
 $zip=Join-Path $destination 'ProductionCycle-local-windows-x64.zip'
-Compress-Archive -LiteralPath $root -DestinationPath $zip -CompressionLevel Optimal
+if($OfflineParity){
+ $zip=Join-Path $destination 'ProductionCycle_Offline_Windows_x64.zip'
+ Compress-Archive -Path "$root/*" -DestinationPath $zip -CompressionLevel Optimal
+}else{
+ Compress-Archive -LiteralPath $root -DestinationPath $zip -CompressionLevel Optimal
+}
 (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii

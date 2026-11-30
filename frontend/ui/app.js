@@ -263,10 +263,10 @@ let backupListVersion=0;
 async function loadBackups(){
  const version=++backupListVersion,epoch=networkEpoch;
  try{
-   const [backups,schedule]=await Promise.all([B.listBackups(),window.ProductionServer?window.ProductionServer.invoke('backup_schedule_status'):null]);
+   const [backups,schedule]=await Promise.all([B.listBackups(),window.ProductionServer?window.ProductionServer.invoke('backup_schedule_status'):desktopLocal()?window.__TAURI__.core.invoke('backup_schedule_status'):null]);
    if(version!==backupListVersion||epoch!==networkEpoch)return;
    if(schedule){
-     $('backupPolicy').textContent='Каждые '+(schedule.intervalSeconds/60)+' минут сервер заменяет автоматическую копию всей базы. Ручная копия хранится отдельно до следующего ручного сохранения.';
+     $('backupPolicy').textContent='Каждые '+(schedule.intervalSeconds/60)+' минут программа заменяет автоматическую копию всей базы. Ручная копия хранится отдельно до следующего ручного сохранения.';
      if(schedule.lastError)$('backupPolicy').textContent+=' Последняя попытка автоматического копирования завершилась ошибкой: '+schedule.lastError;
    }else{$('backupPolicy').textContent='Копия создаётся автоматически после каждого подписанного сохранения. Хранятся 10 последних копий.'}
    $('backupList').innerHTML=backups.length?backups.map(item=>`<div class="backup-row ${item.valid?'':'invalid'}"><div><strong>${escapeHtml(backupKindText(item.kind))}</strong><span>${escapeHtml(confirmationDate(item.createdAt))} · ${escapeHtml(bytesText(item.sizeBytes))} · проектов: ${item.projectCount} · событий: ${item.auditEventCount}</span>${item.validationError?`<span class="backup-error">${escapeHtml(item.validationError)}</span>`:''}</div><button class="btn small danger-outline" data-restore-backup="${escapeHtml(item.fileName)}" data-created-at="${escapeHtml(item.createdAt)}" ${item.valid?'':'disabled'}>${icon('refresh')}Восстановить базу…</button></div>`).join(''):'<div class="projects-empty">Резервных копий пока нет.</div>';$('backupList').querySelectorAll('[data-restore-backup]').forEach(button=>button.onclick=()=>restoreBackup(button.dataset.restoreBackup,button.dataset.createdAt))}catch(e){if(version!==backupListVersion||epoch!==networkEpoch)return;$('backupPolicy').textContent='Не удалось загрузить сведения о копиях.';$('backupList').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}

@@ -2,6 +2,12 @@
 mod commands;
 mod audit;
 mod backup;
+mod backup_schedule;
+#[cfg(all(windows, feature = "local-desktop"))]
+mod desktop_store;
+#[cfg(all(windows, feature = "local-desktop"))]
+mod windows_key;
+
 mod vault;
 #[cfg(windows)]
 mod key_dialog;
@@ -42,6 +48,17 @@ fn startup_failure(message:&str)->!{
     eprintln!("{message}");std::process::exit(1)
 }
 
+#[tauri::command]
+fn backup_schedule_status(
+    schedule: tauri::State<'_, std::sync::Mutex<Option<backup_schedule::BackupSchedule>>>,
+    session: tauri::State<'_, local_desktop::LocalSession>,
+) -> Result<Option<serde_json::Value>, String> {
+    let schedule = schedule.lock().map_err(|_| "Состояние автоматического копирования недоступно.")?;
+    let Some(schedule) = schedule.as_ref() else { return Ok(None); };
+    if session.user()?.role != "admin" { return Err("Резервные копии доступны администратору.".into()); }
+    Ok(Some(serde_json::json!({"intervalSeconds":backup_schedule::INTERVAL.as_secs(),"lastError":schedule.last_error()})))
+}
+
 fn main(){
     let default_panic_hook=std::panic::take_hook();
     std::panic::set_hook(Box::new(move |error|{
@@ -59,14 +76,30 @@ fn main(){
     infrastructure::startup::update("Подготовка подключения к базе…");
     let network=match NetworkRuntime::from_environment(paths.data.clone(),paths.recovery.clone()){Ok(value)=>value,Err(e)=>startup_failure(&e)};
     let local_db=paths.data.join("production-cycle.db");
-    let setup=match network.needs_key_setup(&local_db){Ok(value)=>value,Err(e)=>startup_failure(&e)};
-    infrastructure::startup::update("Ожидание парольной фразы хранилища");
-    if let Err(e)=vault::unlock(setup){startup_failure(&e)}
+    #[cfg(all(windows, feature = "local-desktop"))]
+    let automatic = !network.enabled();
+    #[cfg(not(all(windows, feature = "local-desktop")))]
+    let automatic = false;
+    #[cfg(all(windows, feature = "local-desktop"))]
+    let _store_lock = if automatic {
+        match desktop_store::open(&local_db) { Ok(lock) => Some(lock), Err(error) => startup_failure(&error) }
+    } else { None };
+    if !automatic {
+        let setup=match network.needs_key_setup(&local_db){Ok(value)=>value,Err(e)=>startup_failure(&e)};
+        infrastructure::startup::update("Ожидание парольной фразы хранилища");
+        if let Err(e)=vault::unlock(setup){startup_failure(&e)}
+    }
     infrastructure::startup::update("Проверка ключа и целостности базы…");
     if let Err(e)=network.prepare_local_database(&local_db){startup_failure(&e)}
     let db=match ProductionDb::open_with_backup_dir(&local_db,network.shared_backups()){Ok(db)=>db,Err(e)=>startup_failure(&e.to_string())};
     if let Err(e)=network.ensure_shared_database(&db){startup_failure(&e)}
     if infrastructure::startup::cancelled(){return}
+    let backup_schedule = if automatic {
+        if let Err(error) = vault::remember_windows_key(&local_db) { startup_failure(&error); }
+        match backup_schedule::BackupSchedule::start(db.clone()) {
+            Ok(schedule) => Some(schedule), Err(error) => startup_failure(&error)
+        }
+    } else { None };
     let preferences=statistics_preferences::StatisticsPreferences::new(&paths,&network);
     let network_enabled=network.enabled();
     let frontend=paths.frontend.clone();
@@ -76,6 +109,7 @@ fn main(){
     let result=tauri::Builder::default()
         .manage(paths)
         .manage(db)
+        .manage(std::sync::Mutex::new(backup_schedule))
         .manage(network)
         .manage(preferences)
         .manage(local_desktop::LocalSession::default())
@@ -97,7 +131,7 @@ fn main(){
             audit::audit_list_users,audit::audit_authorize_admin,audit::audit_create_user,audit::audit_save_snapshot,audit::audit_delete_project,
             audit::audit_list_events,audit::audit_verify_log,audit::audit_replace_dictionary_value,
             audit::user_administration::audit_admin_update_user,audit::user_administration::audit_admin_delete_user,audit::user_administration::audit_admin_user_statistics,
-            backup::backup_list,backup::backup_create,backup::backup_restore,
+            backup::backup_list,backup::backup_create,backup::backup_restore,backup_schedule_status,
             infrastructure::network::network_status,infrastructure::network::network_login,infrastructure::network::network_logout,
             infrastructure::network::network_save_draft,infrastructure::network::network_finish_eviction,
             local_desktop::local_status,local_desktop::local_change_personal_pin,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
@@ -130,6 +164,8 @@ fn main(){
             // Tauri exits the process after this callback; managed-state Drop
             // is not guaranteed to run on that path.
             let _=app.state::<NetworkRuntime>().release();
+            let state=app.state::<std::sync::Mutex<Option<backup_schedule::BackupSchedule>>>();
+            if let Ok(mut schedule)=state.lock() { schedule.take(); };
         }
     });
     infrastructure::startup::stop();
