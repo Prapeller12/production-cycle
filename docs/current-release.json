@@ -126,5 +126,33 @@
     "Windows CSS viewport stress test does not verify Windows DPI scaling or the entire host UI at 320px"
   ],
   "userAdministrationGuide": "user-administration.md",
-  "projectCatalogGuide": "native-share-startup.txt"
+  "projectCatalogGuide": "native-share-startup.txt",
+  "standaloneRelease": {
+    "archive": "ProductionCycle_Offline_Windows_x64.zip",
+    "sha256": "c7f2c5d8d0df2e28178eedb08b805975a4a3f0b974aa7be285b96fcc0aa40e4c",
+    "sizeBytes": 391593880,
+    "builtFrom": "829e0c36df0d61d1bb7ddb2e09298ca914bb3941",
+    "webView2": "152.0.4191.62",
+    "date": "2026-11-30",
+    "verifiedRun": "https://github.com/Prapeller12/production-cycle/actions/runs/46440200357",
+    "osTested": "Windows Server 2022",
+    "receipt": {
+      "stageCounts": [
+        15,
+        34,
+        51
+      ],
+      "profileCount": 2,
+      "observedSeconds": 601,
+      "backupRestored": true,
+      "automaticRestart": true,
+      "signedAfterRestart": true,
+      "legacyPhraseOnce": true,
+      "updateAfterSigning": true
+    },
+    "pdfFormats": 8,
+    "nativeStandardAccount": true,
+    "offlineLaunchWithOutboundBlocked": true,
+    "archiveIncludesUserDatabase": false
+  }
 }
