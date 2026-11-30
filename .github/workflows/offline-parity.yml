@@ -92,6 +92,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           if($LASTEXITCODE){exit $LASTEXITCODE}
+          $env:CYCLE_QA_AUTOMATIC='1'
           node tests/local-window.cjs
           if($LASTEXITCODE){exit $LASTEXITCODE}
           python -m pip install --disable-pip-version-check pymupdf==1.26.7
