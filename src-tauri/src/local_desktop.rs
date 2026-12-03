@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(session.status().unwrap()["active"], true);
         assert!(session.login(&db,Some(1),"").is_err());
     }
-    fn test_user(id:i64,fingerprint:&str)->AuditUserSummary{AuditUserSummary{id,display_name:"Профиль".into(),role:"signer".into(),key_fingerprint:fingerprint.into(),active:true,deleted:false,created_at:"2026-11-17".into()}}
+    fn test_user(id:i64,fingerprint:&str)->AuditUserSummary{AuditUserSummary{enterprise: String::new(), id,display_name:"Профиль".into(),role:"signer".into(),key_fingerprint:fingerprint.into(),active:true,deleted:false,created_at:"2026-11-17".into()}}
     #[test]
     fn preference_owner_rejects_bootstrap_logout_and_delayed_other_profile(){
         let root=std::env::temp_dir().join(format!("statistics-owner-{}",uuid::Uuid::new_v4()));

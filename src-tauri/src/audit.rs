@@ -25,7 +25,7 @@ pub(crate) mod user_administration;
 #[path="audit/transfer_history.rs"]
 pub(crate) mod transfer_history;
 
-pub(crate) const MAX_ACTIVE_USERS: i64 = 15;
+pub(crate) const MAX_REGISTERED_USERS: i64 = 100;
 pub(crate) const MAX_ADMINISTRATORS: i64 = 2;
 
 const OFFICIAL_EVIDENCE_TYPES: [&str; 5] = [
@@ -119,6 +119,7 @@ fn migrate_audit_user_roles(conn: &Connection) -> std::result::Result<(), String
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditUserSummary {
+    pub enterprise: String,
     pub id: i64,
     pub display_name: String,
     pub role: String,
@@ -143,6 +144,8 @@ struct AuditUserSecret {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAuditUserInput {
+    #[serde(default)]
+    pub enterprise: String,
     pub display_name: String,
     pub pin: String,
     #[serde(default)]
@@ -464,9 +467,15 @@ fn active_admin_count(conn:&Connection)->Result<i64,String>{
     conn.query_row("SELECT count(*) FROM audit_user WHERE active=1 AND role='admin'",[],|row|row.get(0)).map_err(|e|e.to_string())
 }
 
+pub(super) fn enterprise_name(value: &str) -> Result<String,String> {
+    let name = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count()>160 {return Err("Название предприятия должно содержать до 160 символов.".into());}
+    Ok(name)
+}
+
 fn ensure_user_slot(conn:&Connection)->Result<(),String>{
-    let count:i64=conn.query_row("SELECT count(*) FROM audit_user WHERE active=1",[],|row|row.get(0)).map_err(|e|e.to_string())?;
-    if count>=MAX_ACTIVE_USERS{return Err(format!("Достигнут предел: {MAX_ACTIVE_USERS} действующих пользователей, включая администраторов."));}
+    let count:i64=conn.query_row("SELECT count(*) FROM audit_user WHERE deleted_at IS NULL",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+    if count>=MAX_REGISTERED_USERS{return Err(format!("Достигнут предел: {MAX_REGISTERED_USERS} зарегистрированных пользователей, включая администраторов."));}
     Ok(())
 }
 
@@ -600,7 +609,7 @@ impl ProductionDb {
     pub fn list_audit_users(&self) -> std::result::Result<Vec<AuditUserSummary>, String> {
         let conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
         let mut stmt = conn
-            .prepare("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user ORDER BY active DESC,display_name")
+            .prepare("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL, COALESCE((SELECT json_extract(payload_json,'$.enterpriseAfter') FROM audit_user_change WHERE target_user_id=audit_user.id AND json_type(payload_json,'$.enterpriseAfter')='text' ORDER BY seq DESC LIMIT 1),'') FROM audit_user ORDER BY active DESC,display_name")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
@@ -610,7 +619,7 @@ impl ProductionDb {
                     role: row.get(2)?,
                     key_fingerprint: row.get(3)?,
                     active: row.get::<_, i64>(4)? == 1,
-                    created_at: row.get(5)?, deleted: row.get(6)?,
+                    created_at: row.get(5)?, deleted: row.get(6)?, enterprise:row.get(7)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -627,12 +636,12 @@ impl ProductionDb {
         let conn = self.conn.lock().map_err(|_| "База данных занята".to_string())?;
         let (user, _) = authenticate(&conn, user_id, pin, RoleRequirement::AnySigner)?;
         conn.query_row(
-            "SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user WHERE id=?1",
+            "SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL, COALESCE((SELECT json_extract(payload_json,'$.enterpriseAfter') FROM audit_user_change WHERE target_user_id=audit_user.id AND json_type(payload_json,'$.enterpriseAfter')='text' ORDER BY seq DESC LIMIT 1),'') FROM audit_user WHERE id=?1",
             [user.id],
             |row| Ok(AuditUserSummary {
                 id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?,
                 key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1,
-                created_at: row.get(5)?, deleted: row.get(6)?,
+                created_at: row.get(5)?, deleted: row.get(6)?, enterprise:row.get(7)?,
             }),
         ).map_err(|e| e.to_string())
     }
@@ -641,6 +650,7 @@ impl ProductionDb {
         &self,
         input: CreateAuditUserInput,
     ) -> std::result::Result<AuditUserSummary, String> {
+        let enterprise = enterprise_name(&input.enterprise)?;
         let display_name = clean(&input.display_name);
         if display_name.is_empty() {
             return Err("ФИО подтверждающего обязательно.".into());
@@ -690,8 +700,11 @@ impl ProductionDb {
             params![display_name,role,B64.encode(public_key),encrypted,salt,nonce,fingerprint,now],
         ).map_err(|e| if e.to_string().contains("UNIQUE") {"Пользователь с таким ФИО уже существует.".to_string()} else {e.to_string()})?;
         let id = tx.last_insert_rowid();
+        if !enterprise.is_empty() {
+            user_administration::set_initial_enterprise(&tx,id,&enterprise,input.admin_user_id.unwrap_or(id),input.admin_pin.as_deref().unwrap_or(&input.pin))?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(AuditUserSummary { id, display_name, role: role.into(), key_fingerprint: fingerprint, active: true, deleted: false, created_at: now })
+        Ok(AuditUserSummary { enterprise, id, display_name, role: role.into(), key_fingerprint: fingerprint, active: true, deleted: false, created_at: now })
     }
 
     pub fn change_personal_pin(&self, user_id:i64, current_pin:&str, new_pin:&str) -> Result<(),String> {
@@ -1114,14 +1127,14 @@ mod tests {
     }
 
     fn admin(db: &ProductionDb) -> AuditUserSummary {
-        db.create_audit_user(CreateAuditUserInput { display_name:"Владелец".into(),pin:"739201".into(),is_admin:false,role:None,admin_user_id:None,admin_pin:None }).unwrap()
+        db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Владелец".into(),pin:"739201".into(),is_admin:false,role:None,admin_user_id:None,admin_pin:None }).unwrap()
     }
 
     #[test]
     fn administrator_can_delete_unfinished_project_without_changing_stages(){
         let db=ProductionDb::memory().unwrap();
         let owner=admin(&db);
-        let reviewer=db.create_audit_user(CreateAuditUserInput {display_name:"Проверяющий удаления".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into())}).unwrap();
+        let reviewer=db.create_audit_user(CreateAuditUserInput {enterprise: String::new(), display_name:"Проверяющий удаления".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into())}).unwrap();
         let mut other=sample(StageStatus::Work);other.project.name="Другой проект того же заказа".into();
         let other_id=db.save_signed_snapshot(&other,owner.id,"739201","Другой проект",None).unwrap().project_id;
         let mut original=sample(StageStatus::Work);
@@ -1179,10 +1192,10 @@ mod tests {
     #[test]
     fn roles_require_admin_for_profile_creation_and_admin_reopen() {
         let db=ProductionDb::memory().unwrap();let owner=admin(&db);
-        let manager=db.create_audit_user(CreateAuditUserInput { display_name:"Руководитель".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
-        let reviewer=db.create_audit_user(CreateAuditUserInput { display_name:"Заместитель директора".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
+        let manager=db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Руководитель".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
+        let reviewer=db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Заместитель директора".into(),pin:"222222".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
         assert_eq!(manager.role,"project_manager");assert_eq!(reviewer.role,"reviewer");
-        let duplicate_admin=db.create_audit_user(CreateAuditUserInput { display_name:"Второй администратор".into(),pin:"333333".into(),is_admin:false,role:Some("admin".into()),admin_user_id:Some(reviewer.id),admin_pin:Some("222222".into()) }).unwrap_err();
+        let duplicate_admin=db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Второй администратор".into(),pin:"333333".into(),is_admin:false,role:Some("admin".into()),admin_user_id:Some(reviewer.id),admin_pin:Some("222222".into()) }).unwrap_err();
         assert!(duplicate_admin.contains("профиль администратора"));
         let mut snapshot=sample(StageStatus::Work);
         let created=db.save_signed_snapshot(&snapshot,manager.id,"111111","Создание руководителем",None).unwrap();
@@ -1260,7 +1273,7 @@ mod tests {
     #[test]
     fn completed_stage_cannot_be_deleted_or_reidentified_without_admin() {
         let db=ProductionDb::memory().unwrap();let owner=admin(&db);
-        let manager=db.create_audit_user(CreateAuditUserInput { display_name:"Руководитель".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
+        let manager=db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Руководитель".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
         let created=db.save_signed_snapshot(&sample(StageStatus::Done),owner.id,"739201","Создание выполненного этапа",Some(CompletionEvidenceInput { document_type:"Акт приёмки".into(),document_reference:"№18".into(),comment:"Работы приняты".into(),stage_uids:vec!["stage-1".into()] })).unwrap();
         let original=db.load_snapshot_by_id(created.project_id).unwrap().unwrap();
         let mut removed=original.clone();removed.stages.clear();
@@ -1317,7 +1330,7 @@ mod tests {
     #[test]
     fn legacy_event_without_changes_survives_profile_deactivation_and_revision_metadata() {
         let db=ProductionDb::memory().unwrap();let owner=admin(&db);
-        let signer=db.create_audit_user(CreateAuditUserInput { display_name:"Прежний проверяющий".into(),pin:"111111".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
+        let signer=db.create_audit_user(CreateAuditUserInput { enterprise: String::new(), display_name:"Прежний проверяющий".into(),pin:"111111".into(),is_admin:false,role:Some("reviewer".into()),admin_user_id:Some(owner.id),admin_pin:Some("739201".into()) }).unwrap();
         let created=db.save_signed_snapshot(&sample(StageStatus::Work),signer.id,"111111","Создание",None).unwrap();
         {
             let conn=db.conn.lock().unwrap();

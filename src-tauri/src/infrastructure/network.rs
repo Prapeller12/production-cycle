@@ -22,7 +22,7 @@ const NETWORK_CLIENT_ENV: &str = "PRODUCTION_CYCLE_NETWORK_CLIENT";
 const NETWORK_ROOT_ENV: &str = "PRODUCTION_CYCLE_SHARED_ROOT";
 const NETWORK_RECOVERY_ENV: &str = "PRODUCTION_CYCLE_NETWORK_RECOVERY";
 const CACHE_ORIGIN_MARKER: &str = ".network-shared-root";
-const DEFAULT_MAX_CLIENTS: usize = crate::audit::MAX_ACTIVE_USERS as usize;
+const DEFAULT_MAX_CLIENTS: usize = 15;
 const MAX_SESSION_METADATA_BYTES: u64 = 16 * 1024;
 const MAX_PENDING_DRAFT_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -877,7 +877,7 @@ mod tests{
         let local_data=root.join(client);fs::create_dir_all(local_data.join("network-pending")).unwrap();
         NetworkRuntime{enabled:true,version:"test".into(),maximum:3,shared_root:Some(root.to_path_buf()),recovery_data:local_data.clone(),local_data,session:Mutex::new(None)}
     }
-    fn user(id:i64,role:&str)->AuditUserSummary{AuditUserSummary{id,display_name:format!("Пользователь {id}"),role:role.into(),key_fingerprint:format!("KEY{id}"),active:true,deleted:false,created_at:"2026-10-05T12:00:00+03:00".into()}}
+    fn user(id:i64,role:&str)->AuditUserSummary{AuditUserSummary{enterprise: String::new(), id,display_name:format!("Пользователь {id}"),role:role.into(),key_fingerprint:format!("KEY{id}"),active:true,deleted:false,created_at:"2026-10-05T12:00:00+03:00".into()}}
     fn draft_snapshot()->ProductionSnapshot{
         serde_json::from_value(serde_json::json!({"databaseId":null,"project":{"name":"Локальный черновик","orderNo":"DRAFT","initiator":"И","executor":"И","enterprise":"П","start":"2026-09-01","deadline":"2026-11-30"},"stages":[],"nextSeq":1})).unwrap()
     }

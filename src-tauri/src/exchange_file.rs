@@ -54,6 +54,9 @@ pub fn write(path: &Path, p: &Packet, signature: &str, pass: &str) -> R<()> {
     Ok(())
 }
 fn legacy(c: &Connection, id: String) -> R<Packet> {
+    if ordinary(c, "store_pair")? {
+        return Err("Выбран один из файлов рабочего хранилища. Скачайте полную базу через окно обмена или выберите согласованную резервную копию.".into());
+    }
     if !ordinary(c, "production_cycle")? || !ordinary(c, "production_stage")? {
         return Err("Файл не является базой «Производственный цикл».".into());
     }

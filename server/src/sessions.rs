@@ -70,7 +70,7 @@ impl Sessions {
 
 #[cfg(test)] mod tests {
     use super::*;
-    fn user(id:i64, role:&str)->AuditUserSummary { AuditUserSummary {id, display_name:format!("U{id}"),role:role.into(),key_fingerprint:"test".into(),active:true,deleted:false,created_at:String::new()} }
+    fn user(id:i64, role:&str)->AuditUserSummary { AuditUserSummary {enterprise: String::new(), id, display_name:format!("U{id}"),role:role.into(),key_fingerprint:"test".into(),active:true,deleted:false,created_at:String::new()} }
     #[test] fn admission_eviction_expiry_and_identity_are_server_owned() {
         let mut s = Sessions::new(3,Duration::from_secs(30));
         let (_,a)=s.login("",Some(user(1,"reviewer"))).unwrap();let a=a.unwrap();
@@ -83,5 +83,21 @@ impl Sessions {
         assert!(s.login(&a,Some(user(5,"admin"))).is_err());
         s.logout(&c);assert_eq!(s.login("",Some(user(5,"admin"))).unwrap().0["state"],"active");
         assert!(s.user(&b).is_ok());s.expire(Instant::now()+Duration::from_secs(31));assert_eq!(s.status(&a)["active"],false);
+    }
+}
+
+#[cfg(test)]
+mod capacity {
+    use super::*;
+    #[test]
+    fn sixteen_clients_cannot_hold_more_than_fifteen_sessions() {
+        let mut s=Sessions::new(15,Duration::from_secs(120));
+        let mut tokens=Vec::new();
+        for _ in 0..15 {tokens.push(s.login("",None).unwrap().1.unwrap());}
+        let (full,token)=s.login("",None).unwrap();
+        assert_eq!(full["state"],"full");
+        assert!(token.is_none());
+        s.logout(&tokens[6]);
+        assert_eq!(s.login("",None).unwrap().0["occupied"],15);
     }
 }

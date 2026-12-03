@@ -81,7 +81,7 @@
       links[stage.dataset.stage]=stage.value==='new'?null:stage.value.slice(2);
     }
     if(n.value==='')throw Error('Выберите назначение для проекта «'+n.dataset.name+'».');
-    return {guid:n.dataset.guid,target:Number(n.value),stageLinks:links};
+    return {guid:n.dataset.guid,target:Number(n.value),confirmIndependent:n.dataset.collision==="1" && n.value==="0",stageLinks:links};
   })}
   async function legacyStages(project,select,box){
     const target=Number(select.value);box.replaceChildren();invalidate();
@@ -100,6 +100,7 @@
   const fmt=v=>v==null?'—':typeof v==='string'?v:JSON.stringify(v);
   function details(list,container,preview=false){const states=preview?plannedLabels:labels;container.replaceChildren();for(const p of list){const h=el('h3',p.project);container.append(h);
     if(preview)container.append(el('p',p.changed?(p.priorRevision?'Обновить существующий проект':'Создать проект'):'Сверить существующий проект'));
+    if(p.recoveredStages)container.append(el('p','Этапов к восстановлению: '+p.recoveredStages));
     if(p.historyAdded)container.append(el('p','Записей исходного журнала: '+p.historyAdded));
     if(!p.rows.length&&!p.receipt?.length)container.append(el('p','Карточка проекта сверена.'));
     for(const r of p.rows){const d=el('details');d.append(el('summary',(r.repeat?'Повтор · ':'')+states[r.state]+' · '+(fields[r.field]||r.field)),el('p',r.reason));
@@ -124,7 +125,7 @@
     status('Нажмите «Обновить», чтобы увидеть изменения до подписи.');
     const box=$('Mapping');box.replaceChildren(el('p','Источник: '+res.sender));
     if(res.legacy && res.projects.some(p=>p.partialLegacy)){
-      box.append(el('p','Этот файл ранее принимался, но в связанном проекте сейчас меньше этапов, чем в исходной базе. Повторный импорт не дублирует операции. Для точного переноса исходной базы со всеми профилями используйте «Перенести базу с другого ПК» в отдельной пустой установке. Сохраните изменения текущей установки.'));
+      box.append(el('p','Этот файл ранее принимался, но в связанном проекте сейчас меньше этапов, чем в исходной базе. Нажмите «Обновить». Предпросмотр покажет этапы, которые остались на рассмотрении при первом переносе. Проверьте список и подпишите восстановление.'));
     }
     if(res.legacy||res.keys.length){for(const k of res.keys)box.append(el('pre',k.name+' · SHA-256 открытого ключа\n'+k.fingerprint));
       const l=el('label');l.className='checkline';const ck=el('input');ck.type='checkbox';ck.dataset.trust='1';ck.onchange=updateSignature;l.append(ck,document.createTextNode(res.legacy?'Происхождение старой базы проверено.':'Я сверил отпечатки новых ключей с отправителем.'));box.append(l)}
@@ -132,6 +133,12 @@
     for(const p of res.projects){const l=el('label',p.name+' · заказ '+p.order+' · этапов '+p.stages);const s=el('select');s.dataset.guid=p.guid;s.dataset.name=p.name;
       s.append(new Option('Пропустить',-1));
       if(p.removed){s.disabled=true;s.value='-1';l.append(el('span',p.skipReason||'Связанный проект удалён в принимающей базе.'),s);box.append(l);continue}
+      if(p.collision){
+        s.dataset.collision='1';s.append(new Option('Создать отдельный проект с таким же названием и заказом',0));
+        s.value='-1';s.onchange=invalidate;
+        l.append(el('span','Совпадают название и заказ. Связь по идентификатору или подписи отсутствует.'),s);
+        box.append(l);continue;
+      }
       if(res.complete){s.append(new Option(p.target==null?'Будет создан':'Будет обновлён',p.target??0));s.value=String(p.target??0);s.hidden=true;l.append(el('span',s.selectedOptions[0].text),s);box.append(l);continue}
       if(p.target==null){
         const norm=value=>String(value||'').trim().toLocaleLowerCase('ru');

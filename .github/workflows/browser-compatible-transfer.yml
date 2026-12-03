@@ -1,7 +1,7 @@
 name: Desktop database migration and responsive browser release
 on:
   push:
-    branches: [browser/compatible-db-start]
+    branches: [browser/compatible-db-start, browser/separate-user-store]
   workflow_dispatch:
 permissions:
   actions: read

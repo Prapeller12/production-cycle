@@ -225,6 +225,8 @@ pub fn exchange_export(
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Choice {
+    #[serde(default, rename="confirmIndependent")]
+    confirm_independent: bool,
     guid: String,
     target: i64,
     #[serde(default, rename = "stageLinks")]
@@ -251,13 +253,32 @@ fn target(c: &Connection, p: &Packet, part: &Part) -> R<Option<i64>> {
     if p.kind == "legacy" {
         return Ok(None);
     }
-    c.query_row(
+    let guid_match:Option<i64> = c.query_row(
         "SELECT project_id FROM exchange_project WHERE guid=?",
         [&part.guid],
         |r| r.get(0),
     )
     .optional()
-    .map_err(err)
+    .map_err(err)?;
+    if guid_match.is_some() || !p.complete() {return Ok(guid_match);}
+    // The first transfer of an older SQLite file can assign fresh project GUIDs.
+    // An identical signed event still identifies its project across installations.
+    let mut ids=BTreeSet::new();
+    let mut find=c.prepare("SELECT project_id FROM audit_event WHERE event_hash=?1 UNION SELECT project_id FROM exchange_history WHERE event_hash=?1").map_err(err)?;
+    for proof in &part.history {
+        for row in find.query_map([&proof.hash],|r|r.get::<_,i64>(0)).map_err(err)? { ids.insert(row.map_err(err)?); }
+    }
+    if ids.len()>1 {return Err("Подписанная история относится к нескольким проектам принимающей базы. Приём остановлен.".into());}
+    Ok(ids.into_iter().next())
+}
+
+fn collision(c:&Connection, part:&Part)->R<bool>{
+    let mut q=c.prepare("SELECT name,order_no FROM production_cycle WHERE deleted_at IS NULL").map_err(err)?;
+    let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(err)?;
+    let name=part.current.project.name.trim().to_lowercase();
+    let order=part.current.project.order_no.trim().to_lowercase();
+    for row in rows {let (n,o)=row.map_err(err)?; if n.trim().to_lowercase()==name && o.trim().to_lowercase()==order {return Ok(true);}}
+    Ok(false)
 }
 fn keys(c: &Connection, p: &Packet) -> R<Vec<Value>> {
     let mut all = BTreeMap::new();
@@ -349,7 +370,7 @@ fn discover(c: &Connection, p: &Packet) -> R<Value> {
                 delivered && count < part.current.stages.len() as i64
             } else { false }
         } else { false };
-        projects.push(json!({"partialLegacy":partial_legacy,"removed":reason.is_some(),"skipReason":reason,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
+        projects.push(json!({"collision":p.complete() && destination.is_none() && collision(c,part)?,"partialLegacy":partial_legacy,"removed":reason.is_some(),"skipReason":reason,"stageRefs":stage_refs,"guid":part.guid,"name":part.current.project.name,"order":part.current.project.order_no,"stages":part.current.stages.len(),"target":destination}));
     }
     Ok(
         json!({"projects":projects,"complete":p.complete(),"profiles":p.image.as_ref().map(|i|i.profile_count()),"isAdmin":false,"kind":p.kind,"sender":p.exporter,"keys":keys(c,p)?,"legacy":p.kind=="legacy"}),
@@ -479,6 +500,48 @@ fn map_legacy_stages(
     }
     Ok(snapshot)
 }
+/// Earlier releases split an accepted desktop snapshot into individual proposals.
+/// Only finish creates still pending for the original independent project and file.
+fn repair_legacy_delivery(tx:&Transaction, part:&Part, id:i64, replay:&mut Value, user:&audit::AuditUserSummary, signature:Option<(&str,&str)>) -> R<()> {
+    if !replay["priorRevision"].is_null() || replay["stageLinks"].as_object().is_some_and(|links|!links.is_empty()) { return Ok(()); }
+    let before=loaded(tx,id)?;
+    let mut after=before.clone();
+    let source:BTreeMap<_,_>=part.current.stages.iter().map(|s|(s.uid.as_str(),s)).collect();
+    let mut repaired=Vec::new();
+    let Some(rows)=replay["rows"].as_array_mut() else { return Ok(()) };
+    for row in rows {
+        if row["state"]!="needs_review" || row["field"]!="$create" { continue; }
+        let Some(op)=row["id"].as_str() else {continue};
+        let Some(uid)=row["stage"].as_str() else {continue};
+        let Some(stage)=source.get(uid) else {continue};
+        if after.stages.iter().any(|s|s.uid==uid) {continue;}
+        let mut incoming=(*stage).clone();
+        // Preserve register numbers that employees already use on this installation.
+        if after.stages.iter().any(|s|s.seq==incoming.seq) {
+            incoming.seq=after.next_seq.max(part.current.next_seq);
+        }
+        after.next_seq=after.next_seq.max(incoming.seq+1);
+        after.stages.push(incoming);
+        repaired.push(op.to_owned());
+        row["state"]=json!("applied");
+        row["reason"]=json!("Восстановлен пропущенный этап из исходного снимка.");
+        row["repeat"]=json!(false);
+    }
+    if repaired.is_empty(){ return Ok(()); }
+    // Validate the complete tree so a child can precede its parent in the report.
+    check(&after)?;
+    save_snapshot_tx(tx,&after).map_err(err)?;
+    for op in &repaired {
+        tx.execute("UPDATE exchange_inbox SET state='applied',reason='Восстановлен из исходного снимка' WHERE op=? AND project_id=? AND state='needs_review'",params![op,id]).map_err(err)?;
+    }
+    if let Some((pin,comment))=signature {
+        audit::record_exchange(tx,user.id,pin,id,comment,Some(&before),&after)?;
+    }
+    replay["changed"]=json!(true);
+    replay["repairRevision"]=json!(before.base_revision);
+    replay["recoveredStages"]=json!(repaired.len());
+    Ok(())
+}
 fn transfer(
     tx: &Transaction,
     p: &Packet,
@@ -517,7 +580,10 @@ fn transfer(
         for part in &p.parts {
             let matched=target(tx,p,part)?;
             let expected=if skip_reason(tx,p,part,matched,&home,&epoch)?.is_some(){-1}else{matched.unwrap_or(0)};
-            if !choices.iter().any(|v|v.guid==part.guid && v.target==expected && v.stage_links.is_empty()){
+            let duplicate = expected==0 && collision(tx,part)?;
+            if !choices.iter().any(|v|v.guid==part.guid && v.stage_links.is_empty() && if duplicate {
+                v.target == -1 || v.target==0 && v.confirm_independent
+            }else{v.target==expected && !v.confirm_independent}){
                 return Err("Сопоставление проектов изменилось. Повторите предпросмотр.".into());
             }
         }
@@ -561,6 +627,9 @@ fn transfer(
                         }
                     }
                 }
+            }
+            if p.kind=="legacy" {
+                repair_legacy_delivery(tx,part,selection.target,&mut replay,user,signature)?;
             }
             projects.push(replay);
             continue;
@@ -778,10 +847,11 @@ fn transfer(
     Ok(json!({"projects":projects,"packet":p.id}))
 }
 fn profile_plan(
-    c: &Connection,
+    c: &Transaction,
     p: &Packet,
     u: &audit::AuditUserSummary,
     requested: bool,
+    pin: Option<&str>,
 ) -> R<Value> {
     if !requested {
         return Ok(json!([]));
@@ -794,7 +864,7 @@ fn profile_plan(
         .image
         .as_ref()
         .ok_or("В этом файле нет полных профилей.")?;
-    Ok(json!(image.add_missing_profiles(c)?))
+    Ok(json!(image.add_missing_profiles(c,u.id,pin)?))
 }
 
 #[cfg_attr(not(feature = "server"), tauri::command)]
@@ -821,7 +891,7 @@ pub fn exchange_preview(
         if let Some(choices) = choices {
             let tx = c.transaction().map_err(err)?;
             let mut plan = transfer(&tx, &p, &choices, &u, None)?;
-            plan["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false))?;
+            plan["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false),None)?;
             let token = hash(&bytes(&json!([
                 &plan,
                 &choices,
@@ -868,7 +938,7 @@ pub fn exchange_commit(
             return Err("Подтвердите сверку источника перед приёмом.".into());
         }
         let mut result = transfer(&tx, &p, &choices, &u, Some((&pin, &comment)))?;
-        result["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false))?;
+        result["newProfiles"]=profile_plan(&tx,&p,u,add_profiles.unwrap_or(false),Some(&pin))?;
         if token
             != hash(&bytes(&json!([
                 &result,
@@ -938,6 +1008,14 @@ fn seed(tx: &Transaction, p: &Packet, shared: bool, admin_id: i64, pin: &str) ->
     let image = p.image.as_ref().ok_or("В файле нет полной базы.")?;
     image.install(tx)?;
     audit::authenticate_admin(tx, admin_id, pin)?;
+    if p.kind=="legacy" {
+        for part in &p.parts {
+            let id:i64=part.guid.strip_prefix("legacy-").ok_or("Неизвестный код проекта.")?.parse().map_err(err)?;
+            let report=json!({"project":part.current.project.name,"target":id,"guid":part.guid,"changed":false,"rows":[],"receipt":[]});
+            tx.execute("INSERT OR IGNORE INTO exchange_mapping VALUES(?,?,?)",params![p.store,part.guid,id]).map_err(err)?;
+            tx.execute("INSERT OR IGNORE INTO exchange_delivery VALUES(?,?,?,?)",params![p.id,part.guid,id,report.to_string()]).map_err(err)?;
+        }
+    }
     crate::exchange_database::Image::bind_workstation(tx, p, shared)
 }
 #[cfg_attr(not(feature = "server"), tauri::command)]
@@ -1208,7 +1286,7 @@ mod exchange_tests {
         admin: Option<i64>,
     ) -> audit::AuditUserSummary {
         db.create_audit_user(CreateAuditUserInput {
-            display_name: name.into(),
+            enterprise: String::new(), display_name: name.into(),
             pin: PIN.into(),
             role: Some(role.into()),
             is_admin: admin.is_none(),
@@ -1267,7 +1345,7 @@ mod exchange_tests {
         let mut c = db.conn.lock().unwrap();
         let tx = c.transaction().unwrap();
         let choices = [Choice {
-            guid: p.parts[0].guid.clone(),
+            confirm_independent:false, guid: p.parts[0].guid.clone(),
             target,
             stage_links: BTreeMap::new(),
         }];
@@ -1275,6 +1353,73 @@ mod exchange_tests {
         tx.commit().unwrap();
         v
     }
+    fn verify_repair(packet:&Packet, part:&Part) -> (usize,usize) {
+        let dst=ProductionDb::memory().unwrap();
+        let user=operator(&dst,"Испытатель","admin",None);
+        let mut c=dst.conn.lock().unwrap();
+        let tx=c.transaction().unwrap();
+        let id=save_snapshot_tx(&tx,&empty(&part.current)).unwrap();
+        let mut current=loaded(&tx,id).unwrap();
+        let mut rows=vec![];
+        let mut blocked=BTreeSet::new();
+        for op in synthetic(part,None,&part.current,"old-format").unwrap(){
+            rows.push(classify(&tx,id,&mut current,&op,false,&mut blocked).unwrap());
+        }
+        // The recipient can make legitimate edits after the partial transfer.
+        current.project.name="Местная редакция".into();
+        let initial=current.stages.len();
+        save_snapshot_tx(&tx,&current).unwrap();
+        tx.execute("INSERT INTO exchange_mapping VALUES(?,?,?)",params![packet.store,part.guid,id]).unwrap();
+        let report=json!({"project":part.current.project.name,"target":id,"guid":part.guid,"priorRevision":null,"stageLinks":{},"rows":rows});
+        tx.execute("INSERT INTO exchange_delivery VALUES(?,?,?,?)",params![packet.id,part.guid,id,report.to_string()]).unwrap();
+        tx.commit().unwrap();
+        let choices=[Choice{guid:part.guid.clone(),confirm_independent:false,target:id,stage_links:BTreeMap::new()}];
+        let tx=c.transaction().unwrap();
+        let plan=transfer(&tx,packet,&choices,&user,None).unwrap();
+        tx.rollback().unwrap();
+        assert_eq!(loaded(&c,id).unwrap().stages.len(),initial);
+        let tx=c.transaction().unwrap();
+        let result=transfer(&tx,packet,&choices,&user,Some((PIN,"Перенос пропущенных этапов"))).unwrap();
+        assert_eq!(result,plan);
+        tx.commit().unwrap();
+        let after=loaded(&c,id).unwrap();
+        assert_eq!(after.project.name,"Местная редакция");
+        assert_eq!(after.stages.len(),part.current.stages.len());
+        for incoming in &part.current.stages {
+            let stage=after.stages.iter().find(|s|s.uid==incoming.uid).unwrap();
+            assert_eq!(stage.status,incoming.status);
+            assert_eq!(stage.parent_uid,incoming.parent_uid);
+        }
+        let tx=c.transaction().unwrap();
+        let repeat=transfer(&tx,packet,&choices,&user,Some((PIN,"Повтор"))).unwrap();
+        assert_eq!(repeat["projects"][0]["changed"],false);
+        (initial,after.stages.len())
+    }
+
+    #[test]
+    fn signed_repair_of_partial_legacy_delivery_is_idempotent() {
+        let source=ProductionDb::memory().unwrap();
+        let mut snap=sample();
+        let mut stage=snap.stages[0].clone();
+        stage.seq=2;stage.uid="in-work".into();stage.status=crate::production::StageStatus::Work;
+        stage.title="В работе".into();snap.next_seq=3;snap.stages.push(stage);
+        source.save_snapshot(&snap).unwrap();
+        let c=source.conn.lock().unwrap();
+        let p=exchange_file::read(&c.serialize(rusqlite::DatabaseName::Main).unwrap(),"").unwrap();
+        assert_eq!(verify_repair(&p,&p.parts[0]),(1,2));
+    }
+
+    #[test]
+    #[ignore = "requires an external legacy database and an order number"]
+    fn external_partial_import_regression() {
+        let bytes=std::fs::read(std::env::var("CYCLE_TEST_LEGACY").unwrap()).unwrap();
+        let order=std::env::var("CYCLE_TEST_ORDER").unwrap();
+        let packet=exchange_file::read(&bytes,"").unwrap();
+        let part=packet.parts.iter().find(|p|p.current.project.order_no==order).unwrap();
+        let (before,after)=verify_repair(&packet,part);
+        println!("before={before} after={after} source={}",part.current.stages.len());
+    }
+
     #[test]
     fn complete_file_restores_profiles_evidence_and_merges_without_duplicates() {
         let source = ProductionDb::memory().unwrap();
@@ -1377,7 +1522,7 @@ mod exchange_tests {
                 .parts
                 .iter()
                 .map(|part| Choice {
-                    guid: part.guid.clone(),
+                    confirm_independent:false, guid: part.guid.clone(),
                     target: target(&tx, &reply, part).unwrap().unwrap(),
                     stage_links: BTreeMap::new(),
                 })
@@ -1419,19 +1564,19 @@ mod exchange_tests {
         let (local_id, choices) = {
             let mut c = receiver.conn.lock().unwrap();
             let tx = c.transaction().unwrap();
-            assert!(profile_plan(&tx, &file, &worker, true).is_err());
+            assert!(profile_plan(&tx, &file, &worker, true,None).is_err());
             let choices: Vec<_> = file
                 .parts
                 .iter()
                 .map(|part| Choice {
-                    guid: part.guid.clone(),
+                    confirm_independent:false, guid: part.guid.clone(),
                     target: 0,
                     stage_links: BTreeMap::new(),
                 })
                 .collect();
             let plan = transfer(&tx, &file, &choices, &worker, Some((PIN, "Принято"))).unwrap();
             let local_id = plan["projects"][0]["target"].as_i64().unwrap();
-            let keys = profile_plan(&tx, &file, &owner, true).unwrap();
+            let keys = profile_plan(&tx, &file, &owner, true,None).unwrap();
             assert!(keys
                 .as_array()
                 .unwrap()
@@ -1441,7 +1586,7 @@ mod exchange_tests {
                 .parts
                 .iter()
                 .map(|part| Choice {
-                    guid: part.guid.clone(),
+                    confirm_independent:false, guid: part.guid.clone(),
                     target: target(&tx, &file, part).unwrap().unwrap(),
                     stage_links: BTreeMap::new(),
                 })
@@ -1524,7 +1669,7 @@ mod exchange_tests {
         let mut c = central.conn.lock().unwrap();
         let tx = c.transaction().unwrap();
         let mut choice = Choice {
-            guid: p.parts[0].guid.clone(),
+            confirm_independent:false, guid: p.parts[0].guid.clone(),
             target: number,
             stage_links: BTreeMap::new(),
         };

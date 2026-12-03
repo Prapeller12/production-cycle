@@ -37,6 +37,35 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   assert.equal(users.length,2);
   const reviewer=users.find(u=>u.role==='reviewer');
   assert.equal(reviewer.keyFingerprint,fs.readFileSync(path.join(fixtures,'fingerprint.txt'),'utf8'));
+  const admin=users.find(u=>u.role==='admin');
+  await fill(page,'#networkLoginUser',String(admin.id));
+  await fill(page,'#networkLoginPin','837492');
+  await click(page,'#networkLoginBtn');
+  await page.waitForSelector('#personalPinBtn',{visible:true});
+  const expected={displayName:reviewer.displayName,role:reviewer.role,active:reviewer.active,deleted:reviewer.deleted,keyFingerprint:reviewer.keyFingerprint};
+  await call(page,'audit_admin_update_user',{input:{targetUserId:reviewer.id,displayName:reviewer.displayName,role:reviewer.role,active:true,expected,enterprise:'Тестовое предприятие',expectedEnterprise:'',adminUserId:admin.id,adminPin:'837492',comment:'Назначение площадки'}});
+  const backup=await call(page,'backup_create',{adminUserId:admin.id,adminPin:'837492'});
+  assert.ok(backup.valid);
+  assert.ok(fs.statSync(path.join(root,'server-data/users.db')).size>0);
+  assert.notEqual(fs.readFileSync(path.join(root,'server-data/users.db')).subarray(0,16).toString(),'SQLite format 3\0');
+  await call(page,'network_logout');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForSelector('#networkLoginModal.open');
+  await fill(page,'#networkEnterprise','org:тестовое предприятие');
+  assert.deepEqual(await page.$$eval('#networkLoginUser option',xs=>xs.map(x=>Number(x.value))),[reviewer.id]);
+  await fill(page,'#networkNameSearch','Отсутствующий сотрудник');
+  assert.equal(await page.$eval('#networkLoginBtn',e=>e.disabled),true);
+  await fill(page,'#networkNameSearch',reviewer.displayName.slice(0,3).toLowerCase());
+  assert.equal(await page.$eval('#networkLoginBtn',e=>e.disabled),false);
+  await fill(page,'#networkEnterprise','');
+  await fill(page,'#networkNameSearch','');
+  assert.deepEqual(await page.$$eval('#networkLoginUser option',xs=>xs.map(x=>Number(x.value))),[admin.id]);
+  await fill(page,'#networkEnterprise','org:тестовое предприятие');
+  for(const width of [390,1366]){
+    await page.setViewport({width,height:800,deviceScaleFactor:1});
+    const fits=await page.$$eval('#networkLoginModal select,#networkNameSearch,#networkLoginBtn',xs=>xs.every(x=>{const r=x.getBoundingClientRect();return r.width>0 && r.left>=0 && r.right<=innerWidth+1;}));
+    assert.ok(fits,'Login filters overflow at '+width);
+  }
   await fill(page,'#networkLoginUser',String(reviewer.id));
   await fill(page,'#networkLoginPin','837492');
   await click(page,'#networkLoginBtn');
@@ -85,7 +114,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
     }
     await page.screenshot({path:path.join(proof,name+'-'+width+'.png')});
   }
-  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],signed:true,legacyTransition:name==='chrome'};
+  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

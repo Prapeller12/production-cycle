@@ -41,6 +41,8 @@ impl From<&AuditUserSummary> for UserState {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateUserInput {
+    pub enterprise: Option<String>,
+    pub expected_enterprise: Option<String>,
     pub target_user_id: i64,
     pub display_name: String,
     pub role: String,
@@ -69,8 +71,8 @@ pub struct UserUpdateResult {
 }
 
 fn read_user(conn: &Connection, id: i64) -> Result<AuditUserSummary, String> {
-    conn.query_row("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL FROM audit_user WHERE id=?1", [id], |row| {
-        Ok(AuditUserSummary { id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?, key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1, created_at: row.get(5)?, deleted: row.get(6)? })
+    conn.query_row("SELECT id,display_name,role,key_fingerprint,active,created_at,deleted_at IS NOT NULL, COALESCE((SELECT json_extract(payload_json,'$.enterpriseAfter') FROM audit_user_change WHERE target_user_id=audit_user.id AND json_type(payload_json,'$.enterpriseAfter')='text' ORDER BY seq DESC LIMIT 1),'') FROM audit_user WHERE id=?1", [id], |row| {
+        Ok(AuditUserSummary { id: row.get(0)?, display_name: row.get(1)?, role: row.get(2)?, key_fingerprint: row.get(3)?, active: row.get::<_, i64>(4)? == 1, created_at: row.get(5)?, deleted: row.get(6)?, enterprise:row.get(7)? })
     }).optional().map_err(|e| e.to_string())?.ok_or_else(|| "Пользователь не найден. Обновите список.".into())
 }
 
@@ -116,9 +118,13 @@ pub(super) fn verify_registered_changes(conn: &Connection) -> Result<UserLogVeri
     Ok(result)
 }
 
-fn append_profile_change(tx:&Transaction, actor:&AuditUserSecret,key:&SigningKey,target:i64,before:&UserState,after:&UserState,event_type:&str,comment:&str,created_at:&str)->Result<(),String>{
+fn append_profile_change(tx:&Transaction, actor:&AuditUserSecret,key:&SigningKey,target:i64,before:&UserState,after:&UserState,event_type:&str,comment:&str,created_at:&str,enterprise:Option<(&str,&str)>)->Result<(),String>{
     let previous:String=tx.query_row("SELECT event_hash FROM audit_user_change ORDER BY seq DESC LIMIT 1",[],|row|row.get(0)).optional().map_err(|e|e.to_string())?.unwrap_or_default();
-    let payload=json!({"version":1,"eventType":event_type,"eventId":Uuid::new_v4().to_string(),"targetUserId":target,"actorUserId":actor.id,"actorName":actor.display_name,"actorKeyFingerprint":actor.key_fingerprint,"before":before,"after":after,"comment":comment,"createdAt":created_at,"previousHash":previous});
+    let mut payload=json!({"version":1,"eventType":event_type,"eventId":Uuid::new_v4().to_string(),"targetUserId":target,"actorUserId":actor.id,"actorName":actor.display_name,"actorKeyFingerprint":actor.key_fingerprint,"before":before,"after":after,"comment":comment,"createdAt":created_at,"previousHash":previous});
+    if let Some((before, after))=enterprise {
+        payload["enterpriseBefore"]=json!(before);
+        payload["enterpriseAfter"]=json!(after);
+    }
     let body=serde_json::to_string(&payload).map_err(|e|e.to_string())?;
     let mut digest=previous.as_bytes().to_vec();digest.extend_from_slice(body.as_bytes());
     let hash=sha256_hex(&digest);let signature=B64.encode(key.sign(hash.as_bytes()).to_bytes());
@@ -126,6 +132,11 @@ fn append_profile_change(tx:&Transaction, actor:&AuditUserSecret,key:&SigningKey
     Ok(())
 }
 
+pub(crate) fn set_initial_enterprise(tx:&Transaction, target:i64, name:&str, actor:i64, pin:&str)->Result<(),String>{
+    let (admin,key)=authenticate(tx,actor,pin,RoleRequirement::Admin)?;
+    let state=UserState::from(&read_user(tx,target)?);
+    append_profile_change(tx,&admin,&key,target,&state,&state,"user_updated","Назначение предприятия",&Local::now().to_rfc3339(),Some(("",name)))
+}
 impl ProductionDb {
     pub fn update_audit_user(&self, input: UpdateUserInput) -> Result<UserUpdateResult, String> {
         let name=clean(&input.display_name);
@@ -144,13 +155,14 @@ impl ProductionDb {
         if current.deleted {return Err("Удалённый профиль нельзя изменить.".into());}
         if current.role=="admin" && (input.role!="admin" || !input.active) { return Err("Роль и доступ администратора нельзя изменить в этой форме. Второго администратора можно удалить отдельно.".into()); }
         if current.role!="admin" && input.role=="admin" { return Err("Создайте второй профиль администратора через «Добавить пользователя».".into()); }
-        if !current.active && input.active {ensure_user_slot(&tx)?;}
+        if input.expected_enterprise.as_ref().is_some_and(|s|s!=&current.enterprise) {return Err("Предприятие уже изменено. Обновите профиль.".into());}
+        let enterprise=enterprise_name(input.enterprise.as_deref().unwrap_or(&current.enterprise))?;
         let after=UserState {display_name:name,role:input.role,active:input.active,deleted:false,key_fingerprint:current.key_fingerprint.clone()};
-        if after==before { return Err("В профиле нет изменений.".into()); }
+        if after==before && enterprise==current.enterprise { return Err("В профиле нет изменений.".into()); }
         let created_at=Local::now().to_rfc3339();
         tx.execute("UPDATE audit_user SET display_name=?1,role=?2,active=?3,revoked_at=CASE WHEN ?3=1 THEN NULL WHEN active=1 THEN ?4 ELSE revoked_at END WHERE id=?5", params![after.display_name,after.role,i64::from(after.active),if after.active {None}else{Some(created_at.as_str())},current.id])
             .map_err(|e|if e.to_string().contains("UNIQUE") {"Пользователь с таким ФИО уже существует.".into()}else{e.to_string()})?;
-        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_updated",&comment,&created_at)?;
+        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_updated",&comment,&created_at,Some((&current.enterprise,&enterprise)))?;
         let updated=read_user(&tx,current.id)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
@@ -174,7 +186,7 @@ impl ProductionDb {
         let created_at=Local::now().to_rfc3339();
         tx.execute("UPDATE audit_user SET active=0,revoked_at=?1,deleted_at=?1,encrypted_private_key='',kdf_salt='',encryption_nonce='' WHERE id=?2",params![created_at,current.id]).map_err(|e|e.to_string())?;
         let after=UserState{active:false,deleted:true,..before.clone()};
-        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_deleted",&comment,&created_at)?;
+        append_profile_change(&tx,&admin,&key,current.id,&before,&after,"user_deleted",&comment,&created_at,None)?;
         let user=read_user(&tx,current.id)?;
         tx.commit().map_err(|e|e.to_string())?;
         drop(conn);
@@ -233,12 +245,12 @@ mod tests {
     use super::*;
     fn setup()->(ProductionDb,AuditUserSummary,AuditUserSummary){
         let db=ProductionDb::memory().unwrap();
-        let admin=db.create_audit_user(CreateAuditUserInput {display_name:"Администратор QA".into(),pin:"739201".into(),is_admin:false,role:None,admin_user_id:None,admin_pin:None}).unwrap();
-        let user=db.create_audit_user(CreateAuditUserInput {display_name:"Сотрудник QA".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(admin.id),admin_pin:Some("739201".into())}).unwrap();
+        let admin=db.create_audit_user(CreateAuditUserInput {enterprise: String::new(), display_name:"Администратор QA".into(),pin:"739201".into(),is_admin:false,role:None,admin_user_id:None,admin_pin:None}).unwrap();
+        let user=db.create_audit_user(CreateAuditUserInput {enterprise: String::new(), display_name:"Сотрудник QA".into(),pin:"111111".into(),is_admin:false,role:Some("project_manager".into()),admin_user_id:Some(admin.id),admin_pin:Some("739201".into())}).unwrap();
         (db,admin,user)
     }
     fn change(admin:&AuditUserSummary,user:&AuditUserSummary)->UpdateUserInput{
-        UpdateUserInput {target_user_id:user.id,display_name:"Новое ФИО QA".into(),role:"reviewer".into(),active:true,expected:UserState::from(user),admin_user_id:admin.id,admin_pin:"739201".into(),comment:"Изменение ответственного лица".into()}
+        UpdateUserInput {enterprise:None,expected_enterprise:None,target_user_id:user.id,display_name:"Новое ФИО QA".into(),role:"reviewer".into(),active:true,expected:UserState::from(user),admin_user_id:admin.id,admin_pin:"739201".into(),comment:"Изменение ответственного лица".into()}
     }
     fn sample()->ProductionSnapshot{
         serde_json::from_value(json!({"databaseId":null,"project":{"name":"Проект QA","orderNo":"USER-QA","initiator":"Инициатор","executor":"Исполнитель","enterprise":"Предприятие","start":"2026-09-01","deadline":"2026-12-31"},"stages":[{"uid":"s1","seq":1,"sort":1,"parentUid":null,"title":"Этап QA","executor":"Исполнитель","addressees":"Предприятие","start":"2026-09-01","deadline":"2026-12-30","status":"work","comment":""}],"nextSeq":2})).unwrap()
@@ -264,21 +276,25 @@ mod tests {
         assert_eq!(verify_registered_changes(&db.conn.lock().unwrap()).unwrap().checked,0);
     }
     #[test]
-    fn only_two_admins_and_fifteen_active_users_can_be_created(){
+    fn registration_capacity_counts_blocked_profiles_and_excludes_deleted(){
         let (db,admin,user)=setup();
         let create=|name:&str,role:&str,by:i64,pin:&str|db.create_audit_user(CreateAuditUserInput{
-            display_name:name.into(),pin:"333333".into(),is_admin:false,role:Some(role.into()),admin_user_id:Some(by),admin_pin:Some(pin.into())
+            enterprise: String::new(), display_name:name.into(),pin:"333333".into(),is_admin:false,role:Some(role.into()),admin_user_id:Some(by),admin_pin:Some(pin.into())
         });
         assert!(create("Запрещённый","project_manager",user.id,"111111").is_err());
         let second=create("Второй администратор","admin",admin.id,"739201").unwrap();
         assert!(create("Третий администратор","admin",second.id,"333333").unwrap_err().contains("не более 2"));
-        for i in 0..12 {create(&format!("Участник {i}"),"reviewer",second.id,"333333").unwrap();}
-        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),15);
-        assert!(create("Лишний профиль","project_manager",second.id,"333333").unwrap_err().contains("15 действующих"));
-        let removed=db.delete_audit_user(DeleteUserInput{target_user_id:user.id,expected:UserState::from(&user),admin_user_id:second.id,admin_pin:"333333".into(),comment:"Уволен".into()}).unwrap();
+        for i in 0..97 {create(&format!("Участник {i}"),"reviewer",second.id,"333333").unwrap();}
+        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),100);
+        assert!(create("Лишний профиль","project_manager",second.id,"333333").unwrap_err().contains("100 зарегистрированных"));
+        let mut block=change(&admin,&user);
+        block.active=false;
+        let blocked=db.update_audit_user(block).unwrap().user;
+        assert!(create("Новый сотрудник","reviewer",second.id,"333333").unwrap_err().contains("100 зарегистрированных"));
+        let removed=db.delete_audit_user(DeleteUserInput{target_user_id:user.id,expected:UserState::from(&blocked),admin_user_id:second.id,admin_pin:"333333".into(),comment:"Уволен".into()}).unwrap();
         assert!(removed.user.deleted);
         create("Новый профиль","project_manager",second.id,"333333").unwrap();
-        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),15);
+        assert_eq!(db.list_audit_users().unwrap().iter().filter(|u|u.active).count(),100);
     }
 
     #[test]
@@ -292,7 +308,7 @@ mod tests {
         let remove=|u:&AuditUserSummary,a:i64,pin:&str|db.delete_audit_user(DeleteUserInput{target_user_id:u.id,expected:UserState::from(u),admin_user_id:a,admin_pin:pin.into(),comment:"Проверка удаления".into()});
         assert!(remove(&admin,user.id,"825733").is_err());
         assert!(remove(&admin,admin.id,"739201").is_err());
-        let second=db.create_audit_user(CreateAuditUserInput{display_name:"Второй администратор".into(),pin:"333333".into(),role:Some("admin".into()),is_admin:true,admin_user_id:Some(admin.id),admin_pin:Some("739201".into())}).unwrap();
+        let second=db.create_audit_user(CreateAuditUserInput{enterprise: String::new(), display_name:"Второй администратор".into(),pin:"333333".into(),role:Some("admin".into()),is_admin:true,admin_user_id:Some(admin.id),admin_pin:Some("739201".into())}).unwrap();
         remove(&user,second.id,"333333").unwrap();
         remove(&second,admin.id,"739201").unwrap();
         assert!(db.authorize_user(user.id,"825733").is_err());

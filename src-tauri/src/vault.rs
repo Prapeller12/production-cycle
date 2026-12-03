@@ -71,6 +71,12 @@ pub fn keyed(path: &Path, flags: OpenFlags, pass: Option<&str>) -> Result<Connec
     })?;
     Ok(conn)
 }
+#[cfg(feature="server")]
+pub fn attach_profiles(c: &Connection, path: &Path) -> Result<()> {
+    c.execute("ATTACH DATABASE ?1 AS profiles KEY ?2", rusqlite::params![path.to_str().ok_or("Путь файла не поддерживается.")?, secret()?.unwrap_or("")])
+        .map_err(|_|"Не удалось открыть базу пользователей этой установки.".to_string())?;
+    Ok(())
+}
 pub fn open(path: &Path, flags: OpenFlags) -> Result<Connection> {
     keyed(path, flags, secret()?)
 }
@@ -125,6 +131,11 @@ pub fn copy(source: &Connection, dest: &mut Connection) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 pub fn backup(source: &Connection, path: &Path) -> Result<()> {
+    #[cfg(feature="server")]
+    if crate::split_store::attached(source).map_err(|e|e.to_string())? {
+        let mut dest = open(path, OpenFlags::default())?;
+        return crate::exchange_database::Image::read_backup(source)?.write_new(&mut dest);
+    }
     if crate::infrastructure::network::is_local_disk(path) {
         let mut dest = open(path, OpenFlags::default())?;
         return copy(source, &mut dest);
@@ -139,6 +150,14 @@ pub fn backup(source: &Connection, path: &Path) -> Result<()> {
 }
 pub fn restore(dest: &mut Connection, path: &Path) -> Result<()> {
     let src = read(path)?;
+    #[cfg(feature="server")]
+    if crate::split_store::attached(dest).map_err(|e|e.to_string())? {
+        let upgraded_path = tempfile::NamedTempFile::new().map_err(|e|e.to_string())?.into_temp_path();
+        fs::copy(path,&upgraded_path).map_err(|e|e.to_string())?;
+        let upgraded = open(&upgraded_path,OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        crate::production::initialize_schema(&upgraded).map_err(|e|e.to_string())?;
+        return crate::exchange_database::Image::read_backup(&upgraded)?.replace_live(dest);
+    }
     copy(&src, dest)
 }
 pub fn protect_backup_history(dir: &Path) -> Result<()> {

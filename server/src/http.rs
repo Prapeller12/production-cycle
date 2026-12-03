@@ -31,7 +31,7 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 
 impl App {
     fn open(data:PathBuf, config:&Config)->Result<Self,String>{
-        let db=Arc::new(ProductionDb::open(&data.join("production-cycle.db")).map_err(|e|e.to_string())?);
+        let db=Arc::new(crate::split_store::open(&data.join("production-cycle.db")).map_err(|e|e.to_string())?);
         let backups=crate::backup_schedule::BackupSchedule::start(Arc::clone(&db))?;
         let preferences=crate::statistics_preferences::StatisticsPreferences::from_folders(data.join("preferences"),Ok(data.join("recovery/statistics-preferences")),!config.offline_workstation);
         let maximum=if config.offline_workstation{1}else{config.max_clients};

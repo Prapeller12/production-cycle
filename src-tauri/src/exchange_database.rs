@@ -75,7 +75,12 @@ struct Table {
 }
 
 fn columns(c: &Connection, table: &str) -> R<Vec<String>> {
-    let ordinary: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table')", [table], |r|r.get(0)).map_err(err)?;
+    let mut schema = "main";
+    #[cfg(feature="server")]
+    if matches!(table, "audit_user" | "audit_user_change") && crate::split_store::attached(c).map_err(err)? {
+        schema = "profiles";
+    }
+    let ordinary: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema=?1 AND name=?2 AND type='table')", [schema,table], |r|r.get(0)).map_err(err)?;
     if !ordinary {
         return Err(format!("В архиве нет таблицы {table}."));
     }
@@ -120,7 +125,11 @@ impl Table {
         } else {
             names(&order)
         };
-        let sql = format!("SELECT {} FROM {name} ORDER BY {order}", names(&columns));
+        let mut sql = format!("SELECT {} FROM {name} ORDER BY {order}", names(&columns));
+        #[cfg(feature="server")]
+        if name == "sqlite_sequence" && crate::split_store::attached(c).map_err(err)? {
+            sql = "SELECT name,seq FROM main.sqlite_sequence UNION ALL SELECT name,seq FROM profiles.sqlite_sequence ORDER BY name".into();
+        }
         let mut select = c.prepare(&sql).map_err(err)?;
         let mut cursor = select.query([]).map_err(err)?;
         let mut rows = Vec::new();
@@ -157,6 +166,16 @@ impl Table {
         self.insert_rows(c)
     }
     fn insert_rows(&self, c: &Connection) -> R<()> {
+        #[cfg(feature="server")]
+        if self.name == "sqlite_sequence" && crate::split_store::attached(c).map_err(err)? {
+            c.execute("DELETE FROM profiles.sqlite_sequence", []).map_err(err)?;
+            for row in &self.rows {
+                let table = row[self.col("name")?].text()?;
+                let schema = if matches!(table, "audit_user"|"audit_user_change") {"profiles"} else {"main"};
+                c.execute(&format!("INSERT INTO {schema}.sqlite_sequence(name,seq) VALUES(?,?)"), params![table,row[self.col("seq")?].number()?]).map_err(err)?;
+            }
+            return Ok(());
+        }
         let marks = vec!["?"; self.columns.len()].join(",");
         let mut ins = c
             .prepare(&format!(
@@ -183,6 +202,14 @@ impl Image {
             tables.push(Table::read(c, name)?);
         }
         Ok(Self { tables, desktop_preferences: None })
+    }
+    #[cfg(feature="server")]
+    pub fn read_backup(c:&Connection) -> R<Self> {
+        let mut image=Self::read(c)?;
+        let has_prefs:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='browser_user_preferences')", [], |r|r.get(0)).map_err(err)?;
+        let desktop_preferences = if has_prefs {Some(Table::read(c, "browser_user_preferences")?)} else {None};
+        image.desktop_preferences=desktop_preferences;
+        Ok(image)
     }
     /// Copy values into the application's own schema. Never install SQL, triggers or views from an upload.
     pub fn from_desktop(source: &Connection) -> R<Self> {
@@ -281,6 +308,16 @@ impl Image {
         }
         Ok(())
     }
+    #[cfg(feature="server")]
+    pub fn replace_live(&self, c: &mut Connection) -> R<()> {
+        let tx = c.transaction().map_err(err)?;
+        tx.execute_batch("PRAGMA defer_foreign_keys=ON; DROP TABLE IF EXISTS main.browser_user_preferences;").map_err(err)?;
+        for table in TABLES.iter().rev() {
+            tx.execute(&format!("DELETE FROM {table}"), []).map_err(err)?;
+        }
+        self.install(&tx)?;
+        tx.commit().map_err(err)
+    }
     pub fn write_new(&self, c: &mut Connection) -> R<()> {
         initialize_schema(c).map_err(err)?;
         let tx = c.transaction().map_err(err)?;
@@ -303,7 +340,7 @@ impl Image {
             (users.col("kdf_salt")?, 16),
             (users.col("encryption_nonce")?, 12),
         ];
-        let mut active_count = 0;
+        let mut registered_count = 0;
         let mut admins = 0;
         let mut sender_is_active = sender.is_none();
         for row in &users.rows {
@@ -314,8 +351,8 @@ impl Image {
             {
                 return Err("Открытый ключ не соответствует отпечатку профиля.".into());
             }
+            if matches!(row[deleted], Cell::Null) { registered_count += 1; }
             if row[active].number()? == 1 {
-                active_count += 1;
                 let role = row[role].text()?;
                 if !matches!(role, "admin" | "reviewer" | "project_manager")
                     || !matches!(row[deleted], Cell::Null)
@@ -334,7 +371,7 @@ impl Image {
         if !sender_is_active
             || admins == 0
             || admins > audit::MAX_ADMINISTRATORS
-            || active_count > audit::MAX_ACTIVE_USERS
+            || registered_count > audit::MAX_REGISTERED_USERS
         {
             return Err("Состав профилей или полномочия отправителя не подтверждены.".into());
         }
@@ -361,7 +398,7 @@ impl Image {
     pub fn project_count(&self) -> usize {
         self.table("production_cycle").rows.len()
     }
-    pub fn add_missing_profiles(&self, c: &Connection) -> R<Vec<String>> {
+    pub fn add_missing_profiles(&self, c: &rusqlite::Transaction, actor:i64, pin:Option<&str>) -> R<Vec<String>> {
         let t = self.table("audit_user");
         let (id, key, name, role, active) = (
             t.col("id")?,
@@ -370,6 +407,16 @@ impl Image {
             t.col("role")?,
             t.col("active")?,
         );
+        let history=self.table("audit_user_change");
+        let owner=history.col("target_user_id")?;
+        let payload=history.col("payload_json")?;
+        let mut companies=HashMap::new();
+        for row in &history.rows {
+            let change:serde_json::Value=serde_json::from_str(row[payload].text()?).map_err(err)?;
+            if let Some(name)=change["enterpriseAfter"].as_str() {
+                companies.insert(row[owner].number()?,audit::enterprise_name(name)?);
+            }
+        }
         let mut report = Vec::new();
         let cols: Vec<_> = t
             .columns
@@ -402,10 +449,10 @@ impl Image {
             if exists {
                 continue;
             }
-            let counts:(i64,i64,bool)=c.query_row("SELECT count(*),count(*) FILTER(WHERE role='admin'),EXISTS(SELECT 1 FROM audit_user WHERE display_name=?) FROM audit_user WHERE active=1",[title],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+            let counts:(i64,i64,bool)=c.query_row("SELECT count(*),count(*) FILTER(WHERE role='admin' AND active=1),EXISTS(SELECT 1 FROM audit_user WHERE display_name=?) FROM audit_user WHERE deleted_at IS NULL",[title],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
             let reason = if counts.2 {
                 Some("это имя принадлежит другому ключу")
-            } else if counts.0 >= audit::MAX_ACTIVE_USERS {
+            } else if counts.0 >= audit::MAX_REGISTERED_USERS {
                 Some("достигнут предел профилей")
             } else if r[role].text()? == "admin" && counts.1 >= audit::MAX_ADMINISTRATORS {
                 Some("уже назначены два администратора")
@@ -426,13 +473,18 @@ impl Image {
                 ),
             )
             .map_err(err)?;
+            let company=companies.get(&r[id].number()?).map(String::as_str).unwrap_or("");
+            if let Some(pin)=pin.filter(|_|!company.is_empty()) {
+                audit::user_administration::set_initial_enterprise(c,c.last_insert_rowid(),company,actor,pin)?;
+            }
             let role_name = match r[role].text()? {
                 "admin" => "администратор",
                 "reviewer" => "проверяющий",
                 _ => "руководитель проекта",
             };
             let fp = r[t.col("key_fingerprint")?].text()?;
-            report.push(format!("{title} — добавлен, {role_name}, ключ {fp}"));
+            let suffix=if company.is_empty(){String::new()}else{format!(" · {company}")};
+            report.push(format!("{title} — добавлен, {role_name}, ключ {fp}{suffix}"));
         }
         Ok(report)
     }

@@ -222,6 +222,8 @@ fn ensure_supported_schema(conn:&Connection)->Result<()> {
 }
 pub(crate) fn initialize_schema(conn:&Connection)->Result<()> {
     ensure_supported_schema(conn)?;
+    #[cfg(feature="server")]
+    if crate::split_store::attached(conn)? {return Ok(());}
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     conn.execute_batch(MIGRATION)?;
     let mut stmt=conn.prepare("PRAGMA table_info(production_stage)")?;
