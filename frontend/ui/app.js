@@ -579,7 +579,7 @@ async function submitPersonalPin(event){
 }
 function focusable(container){return [...container.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(element=>element.offsetParent!==null)}
 function openModal(id){const backdrop=$(id);modalReturnFocus.set(id,document.activeElement);backdrop.classList.add('open');requestAnimationFrame(()=>{const controls=focusable(backdrop),preferred=controls.find(element=>element.matches('input:not([type="hidden"]),select,textarea'));(preferred||controls[0]||backdrop.querySelector('.modal')).focus()})}
-function closeModal(id,force=false){if(id==='personalPinModal'){if(!force&&$('savePersonalPinBtn').disabled)return;$('personalPinForm').reset();$('personalPinError').textContent='';}if(id==="exchangeDbModal")window.ProductionDbExchange.reset();if(id==="stageModal")window.ProductionDbExchange.stageNotes(null,null);if(id==='networkLoginModal'&&!networkSessionActive)return;if(id==='saveConfirmationModal'&&!force&&$('confirmSignedSaveBtn').disabled)return;const backdrop=$(id);if(!backdrop?.classList.contains('open'))return;if(id==='projectsModal'){if(projectCatalog.isSaving())return;projectCatalog.clear()}if(id==='onboardingModal')markOnboardingSeen();if(id==='importModal'){importReadVersion++;importFile=null;}backdrop.classList.remove('open');if(id==='saveConfirmationModal')pendingSignatureAction=null;const target=modalReturnFocus.get(id);modalReturnFocus.delete(id);if(target?.isConnected)target.focus()}
+function closeModal(id,force=false){if(id==='personalPinModal'){if(!force&&$('savePersonalPinBtn').disabled)return;$('personalPinForm').reset();$('personalPinError').textContent='';}if(id==="exchangeDbModal")window.ProductionDbExchange.reset();if(id==="stageModal")window.ProductionDbExchange.stageNotes(null,null);if(id==='networkLoginModal'&&!networkSessionActive)return;if(id==='saveConfirmationModal'&&!force&&$('confirmSignedSaveBtn').disabled)return;const backdrop=$(id);if(!backdrop?.classList.contains('open'))return;if(id==='projectsModal'){if(projectCatalog.isSaving())return;projectCatalog.clear()}if(id==='onboardingModal')markOnboardingSeen();if(id==='importModal'){importReadVersion++;importFile=null;}backdrop.classList.remove('open');if(id==='saveConfirmationModal')pendingSignatureAction=null;const target=modalReturnFocus.get(id);modalReturnFocus.delete(id);if(target?.isConnected)target.focus();resumeGuide()}
 function topOpenModal(){return [...document.querySelectorAll('.modal-backdrop.open')].at(-1)||null}
 function trapModalFocus(event,modal){const controls=focusable(modal);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}}
 function enhanceAccessibility(){document.querySelectorAll('.modal-backdrop').forEach((backdrop,index)=>{backdrop.setAttribute('role','dialog');backdrop.setAttribute('aria-modal','true');const heading=backdrop.querySelector('h2');if(heading){if(!heading.id)heading.id=`modalTitle${index+1}`;backdrop.setAttribute('aria-labelledby',heading.id)}const close=backdrop.querySelector('[data-close]');if(close&&!close.getAttribute('aria-label'))close.setAttribute('aria-label','Закрыть окно')});document.querySelectorAll('label:not([for])').forEach((label,index)=>{const control=label.querySelector('input,select,textarea')||label.nextElementSibling;if(control?.matches?.('input,select,textarea')){if(!control.id)control.id=`field${index+1}`;label.htmlFor=control.id}})}
@@ -615,7 +615,7 @@ async function showStatistics(){
  await statisticsController.show();
 }
 window.addEventListener('afterprint',clearStatisticsPrint);
-function setWorkspace(view,focusTab=false){if(view!=='admin')userAdministration.close();activeView=view;document.querySelectorAll('.tab').forEach(tab=>{const selected=tab.dataset.view===view;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;if(selected&&focusTab)tab.focus()});['registry','deadlines','gantt','statistics','admin'].forEach(name=>{const panel=$(name+'View'),active=view===name;panel.classList.toggle('active',active);panel.setAttribute('aria-hidden',String(!active))});if(view==='gantt')renderGantt();if(view==='deadlines')showDeadlineControl();if(view==='statistics')void showStatistics();else clearStatisticsPrint()}
+function setWorkspace(view,focusTab=false){if(view!=='admin')userAdministration.close();activeView=view;document.querySelectorAll('.tab').forEach(tab=>{const selected=tab.dataset.view===view;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;if(selected&&focusTab)tab.focus()});['registry','deadlines','gantt','statistics','admin'].forEach(name=>{const panel=$(name+'View'),active=view===name;panel.classList.toggle('active',active);panel.setAttribute('aria-hidden',String(!active))});if(view==='gantt')renderGantt();if(view==='deadlines')showDeadlineControl();if(view==='statistics')void showStatistics();else clearStatisticsPrint();if(view!=='admin')resumeGuide()}
 
 const onboardingSteps=[
  {title:'1. Заполните основной проект',html:'<p>Начните с карточки проекта: название, номер заказа, инициатор, исполнитель, предприятие и даты. Поля со звёздочкой обязательны.</p><div class="onboarding-example"><b>Пример</b><span>Заказ № 924 · «Изготовление привода» · срок до 30.11.2026</span></div>'},
@@ -627,10 +627,28 @@ function renderOnboarding(){const step=onboardingSteps[onboardingStep];$('onboar
 function openOnboarding(step=0){onboardingStep=Math.max(0,Math.min(onboardingSteps.length-1,step));renderOnboarding();openModal('onboardingModal')}
 function onboardingSeen(){try{return localStorage.getItem(networkSessionUserId?'production-cycle-onboarding-user-'+networkSessionUserId:'production-cycle-onboarding-v1')==='done'}catch(_e){return false}}
 function markOnboardingSeen(){try{localStorage.setItem(networkSessionUserId?'production-cycle-onboarding-user-'+networkSessionUserId:'production-cycle-onboarding-v1','done')}catch(_e){}}
-let onboardingClaimEpoch=null;
+let onboardingClaimEpoch=null, pendingGuideEpoch=null;
+function guideCanOpen(){
+ return activeView!=='admin' && !document.querySelector('.modal-backdrop.open');
+}
+function resumeGuide(){
+ if((window.ProductionServer||window.ProductionDesktop)&&networkSessionActive)
+   queueMicrotask(()=>void maybeShowOnboarding());
+}
 async function maybeShowOnboarding(){
- const epoch=networkEpoch;if(!networkSessionActive||networkSessionUserId===null||onboardingClaimEpoch===epoch)return;onboardingClaimEpoch=epoch;
- try{const result=await B.claimOnboarding();if(epoch!==networkEpoch)return;if(result.show){markOnboardingSeen();if(!$('onboardingModal').classList.contains('open'))openOnboarding(0)}}catch(_error){if(epoch===networkEpoch)onboardingClaimEpoch=null;}
+ const epoch=networkEpoch;
+ if(!networkSessionActive||networkSessionUserId===null||!guideCanOpen())return;
+ if(onboardingClaimEpoch!==epoch){
+   onboardingClaimEpoch=epoch;
+   try{
+     const result=await B.claimOnboarding();
+     if(epoch!==networkEpoch||!result.show)return;
+     pendingGuideEpoch=epoch;
+   }catch(_error){if(epoch===networkEpoch)onboardingClaimEpoch=null;return;}
+ }
+ if(pendingGuideEpoch===epoch && guideCanOpen()){
+   pendingGuideEpoch=null;markOnboardingSeen();openOnboarding(0);
+ }
 }
 
 function nextOnboarding(){if(onboardingStep<onboardingSteps.length-1){onboardingStep++;renderOnboarding();return}closeModal('onboardingModal')}

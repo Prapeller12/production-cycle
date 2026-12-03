@@ -65,6 +65,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
     await page.setViewport({width,height:800,deviceScaleFactor:1});
     const fits=await page.$$eval('#networkLoginModal select,#networkNameSearch,#networkLoginBtn',xs=>xs.every(x=>{const r=x.getBoundingClientRect();return r.width>0 && r.left>=0 && r.right<=innerWidth+1;}));
     assert.ok(fits,'Login filters overflow at '+width);
+    await page.screenshot({path:path.join(proof,name+'-login-'+width+'.png')});
   }
   await fill(page,'#networkLoginUser',String(reviewer.id));
   await fill(page,'#networkLoginPin','837492');
@@ -86,6 +87,9 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await click(page,'#loadJsonBtn');
   await page.waitForSelector('#projectsModal.open .project-list-row');
   await page.waitForFunction(()=>[...document.fonts].some(face=>face.family.includes('Golos Text') && face.status==='loaded'));
+  // Allow a delayed first-login response to arrive while the catalogue is open.
+  await new Promise(resolve=>setTimeout(resolve,700));
+  assert.equal(await page.$eval('#onboardingModal',el=>el.classList.contains('open')),false);
   const widths=[1600,1366,1024,800,390];
   for (const width of widths) {
     await page.setViewport({width,height:800,deviceScaleFactor:1});
