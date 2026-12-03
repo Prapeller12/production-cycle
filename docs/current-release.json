@@ -126,5 +126,6 @@
     "Windows CSS viewport stress test does not verify Windows DPI scaling or the entire host UI at 320px"
   ],
   "userAdministrationGuide": "user-administration.md",
-  "projectCatalogGuide": "native-share-startup.txt"
+  "projectCatalogGuide": "native-share-startup.txt",
+  "browserRelease": "current-browser-release.json"
 }

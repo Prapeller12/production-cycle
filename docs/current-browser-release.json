@@ -1,0 +1,112 @@
+{
+  "application": "ProductionCycle",
+  "architecture": "browser-server-windows-x64",
+  "artifact": "ProductionCycle_Web_100_Windows_x64.zip",
+  "artifactSizeBytes": 5698506,
+  "artifactSHA256": "0757b04287ff52350e89f330c2d5c17eb2f176abdca7e9134dfb9a15d2c248f9",
+  "sourceCommit": "28741461f17438f09ea1a1dcce544620382d6655",
+  "sourceTree": "bf6ed2d7b85a0ac238004b3a94f1d6027a6da3e0",
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47101368562",
+  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47101368562/artifacts/15714654786",
+  "projectStore": "production-cycle.db",
+  "employeeStore": "users.db",
+  "registeredProfilesLimit": 100,
+  "sharedSessionLimit": 15,
+  "administratorLimit": 2,
+  "nodeUnitTestsPassed": 41,
+  "rustDefaultTestsPassed": 61,
+  "checksOnWindowsServer2022": {
+    "browserTransferLayoutAndLogin": {
+      "chrome": {
+        "version": "158.0.8127.89",
+        "catalogueViewportsCssPx": [
+          1600,
+          1366,
+          1024,
+          800,
+          390
+        ],
+        "loginViewportsCssPx": [
+          390,
+          1366
+        ]
+      },
+      "edge": {
+        "version": "158.0.4370.45",
+        "catalogueViewportsCssPx": [
+          1600,
+          1366,
+          1024,
+          800,
+          390
+        ],
+        "loginViewportsCssPx": [
+          390,
+          1366
+        ]
+      },
+      "firefox": {
+        "version": "160.0.1",
+        "catalogueViewportsCssPx": [
+          1600,
+          1366,
+          1024,
+          800,
+          390
+        ],
+        "loginViewportsCssPx": [
+          390,
+          1366
+        ]
+      },
+      "yandex": {
+        "version": "26.10.3.771",
+        "catalogueViewportsCssPx": [
+          1600,
+          1366,
+          1024,
+          800,
+          390
+        ],
+        "loginViewportsCssPx": [
+          390,
+          1366
+        ]
+      }
+    },
+    "olderBrowserStartupAndLegacyTransfer": {
+      "chrome116": "116.0.5845.96",
+      "firefox140": "140.0"
+    }
+  },
+  "workingInstallationUpgradeGuide": "browser-start.txt",
+  "verificationLimits": [
+    "Browsers used synthetic data. The original legacy database was checked separately on a private copy.",
+    "The Windows Server 2019 guest and Windows Server 2022 runners are test systems. Network policies and Windows configuration on the installation site may differ."
+  ],
+  "testedWindowsServer2019Guest": {
+    "windows": {
+      "ProductName": "Windows Server 2019 Standard Evaluation",
+      "EditionID": "ServerStandardEval",
+      "InstallationType": "Server",
+      "UBR": 3650,
+      "build": 17763,
+      "productType": 3,
+      "architecture": "AMD64",
+      "powershell": "5.1.17763.2931"
+    },
+    "browser": {
+      "desktopTransfer": true,
+      "browser": "chrome131",
+      "version": "131.0.6778.204",
+      "create": true,
+      "reloads": 2,
+      "wrongPhraseRejected": false,
+      "automaticOpen": true,
+      "reopened": true,
+      "profilePreserved": true
+    },
+    "servedVia": "HTTPS",
+    "workflowJob": 144241184044
+  }
+}
