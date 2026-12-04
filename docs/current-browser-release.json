@@ -1,16 +1,16 @@
 {
   "application": "ProductionCycle",
   "architecture": "browser-server-windows-x64",
-  "artifact": "ProductionCycle_Web_Verified_Windows_x64.zip",
-  "artifactSizeBytes": 5702294,
-  "artifactSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d",
-  "sourceCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
-  "sourceTree": "4bb28c40013fedcf7f883a6b1bf2ee29d4230648",
-  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47398480419",
-  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47398480419/artifacts/15874149204",
+  "artifact": "ProductionCycle_Web_Statistics_Fix_Windows_x64.zip",
+  "artifactSizeBytes": 5702504,
+  "artifactSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b",
+  "sourceCommit": "ecac2f5d386aa47d15e62d10623343183788cd43",
+  "sourceTree": "828f16ad805b6bd5e4f044adc2bd9d86fe4508ba",
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47403803186",
+  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47403803186/artifacts/15877574028",
   "previousDashboardBuild": {
-    "sourceCommit": "93cc6dd5cb2fcb1147b02c52d60aa824d732fe52",
-    "artifactSHA256": "152980d945675ee1359b37bdfd558bac9664f6ff122794b9c7dac7c6019936d7"
+    "sourceCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
+    "artifactSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d"
   },
   "projectStore": "production-cycle.db",
   "employeeStore": "users.db",
@@ -18,11 +18,12 @@
   "sharedSessionLimit": 15,
   "administratorLimit": 2,
   "workingInstallationUpgradeGuide": "browser-start.txt",
-  "nodeUnitTestsPassed": 78,
+  "nodeUnitTestsPassed": 79,
   "rustDefaultTestsPassed": 62,
   "rustDefaultTestsIgnored": 4,
   "windowsServer2022BrowserChecks": {
     "chrome": {
+      "retainedDeletedProjectHistory": true,
       "sessionReturn": true,
       "browser": "chrome",
       "version": "158.0.8127.89",
@@ -56,41 +57,8 @@
       ],
       "legacyTransition": true
     },
-    "firefox": {
-      "sessionReturn": false,
-      "browser": "firefox",
-      "version": "161.0",
-      "widths": [
-        1600,
-        1366,
-        1024,
-        800,
-        390
-      ],
-      "profiles": 2,
-      "stages": [
-        51,
-        34,
-        15
-      ],
-      "dashboardCharts": 3,
-      "chartWidths": [
-        390,
-        1366
-      ],
-      "chartPreferencesSaved": true,
-      "employeeEnterprise": true,
-      "liveReassignment": false,
-      "signed": true,
-      "enterpriseFilter": true,
-      "encryptedProfiles": true,
-      "loginWidths": [
-        390,
-        1366
-      ],
-      "legacyTransition": false
-    },
     "edge": {
+      "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "edge",
       "version": "158.0.4370.45",
@@ -124,7 +92,43 @@
       ],
       "legacyTransition": false
     },
+    "firefox": {
+      "retainedDeletedProjectHistory": true,
+      "sessionReturn": false,
+      "browser": "firefox",
+      "version": "161.0",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": false,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": false
+    },
     "yandex": {
+      "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "yandex",
       "version": "26.10.3.771",
@@ -210,24 +214,25 @@
       "profilePreserved": true
     },
     "servedVia": "HTTPS",
-    "testedArchiveSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d"
+    "testedArchiveSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b"
   },
   "packagedFrontendChecks": {
     "filesMatched": 75,
-    "linuxChromium": "158.0.8127.0",
-    "workspaceWidthsCssPx": [
-      390,
-      800,
-      1024,
-      1366
-    ],
+    "statisticsHistoryRegression": {
+      "before": "An event refers to an unknown project",
+      "after": "Current project events displayed; deleted project events excluded; empty catalogue renders.",
+      "data": "1 current test project, 43 stages, 1 current and 2 archived events",
+      "windowWidthsCssPx": [
+        1920,
+        1366,
+        390
+      ]
+    },
     "chartWidthsCssPx": [
       390,
       800,
       1366
     ],
-    "csvRowsExcludingHeader": 6,
-    "printedFixtureStages": 9,
     "printedReports": {
       "structure": {
         "pages": 2,
@@ -259,5 +264,15 @@
       }
     }
   },
-  "scope": "Windows tests used synthetic data. PDF output was generated in Chromium. Physical printers, site network policy and the production installation were outside these checks."
+  "inPlaceFrontendUpdate": {
+    "artifact": "ProductionCycle_Statistics_Update.zip",
+    "sha256": "2d39c4eb6a3bdc3cfde707b1121ad07472c534e202c3cb9f6021bb849b91ca09",
+    "files": [
+      "frontend/browser-app.js",
+      "frontend/dashboards/js/tauri-adapter.js"
+    ],
+    "testedBaseCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
+    "requiresDatabaseMigration": false
+  },
+  "scope": "Tests used synthetic data. Production site and production database were outside the test environment."
 }
