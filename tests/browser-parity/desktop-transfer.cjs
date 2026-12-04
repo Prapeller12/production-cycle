@@ -43,7 +43,15 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await click(page,'#networkLoginBtn');
   await page.waitForSelector('#personalPinBtn',{visible:true});
   const expected={displayName:reviewer.displayName,role:reviewer.role,active:reviewer.active,deleted:reviewer.deleted,keyFingerprint:reviewer.keyFingerprint};
-  await call(page,'audit_admin_update_user',{input:{targetUserId:reviewer.id,displayName:reviewer.displayName,role:reviewer.role,active:true,expected,enterprise:'Тестовое предприятие',expectedEnterprise:'',adminUserId:admin.id,adminPin:'837492',comment:'Назначение площадки'}});
+  await page.waitForFunction(()=>document.querySelector('#sessionEnterprise').textContent==='Предприятие не назначено');
+  await click(page,'#profilesBtn');
+  await click(page,'[data-admin-user-edit="'+reviewer.id+'"]');
+  await fill(page,'[data-user-field="enterprise"]','Тестовое предприятие');
+  await fill(page,'[data-user-field="comment"]','Назначение площадки');
+  await fill(page,'[data-user-field="admin-pin"]','837492');
+  await click(page,'[data-user-action="save"]');
+  await page.waitForFunction(()=>document.querySelector('[data-user-message].ok'));
+  assert.equal((await call(page,'audit_list_users')).find(u=>u.id===reviewer.id).enterprise,'Тестовое предприятие');
   const backup=await call(page,'backup_create',{adminUserId:admin.id,adminPin:'837492'});
   assert.ok(backup.valid);
   assert.ok(fs.statSync(path.join(root,'server-data/users.db')).size>0);
@@ -71,6 +79,19 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await fill(page,'#networkLoginPin','837492');
   await click(page,'#networkLoginBtn');
   await page.waitForSelector('#personalPinBtn',{visible:true});
+  await page.waitForFunction(()=>document.querySelector('#sessionEnterprise').textContent==='Моё предприятие: Тестовое предприятие');
+  if(name==='chrome'){
+    const adminContext=await page.browser().createBrowserContext();
+    try{
+      const other=await adminContext.newPage();
+      await other.goto(url,{waitUntil:'domcontentloaded'});
+      await other.waitForFunction(()=>window.ProductionServer);
+      await call(other,'network_login',{userId:admin.id,pin:'837492'});
+      await call(other,'audit_admin_update_user',{input:{targetUserId:reviewer.id,displayName:reviewer.displayName,role:reviewer.role,active:true,expected,enterprise:'Вторая площадка',expectedEnterprise:'Тестовое предприятие',adminUserId:admin.id,adminPin:'837492',comment:'Перевод сотрудника'}});
+      await page.waitForFunction(()=>document.querySelector('#sessionEnterprise').textContent==='Моё предприятие: Вторая площадка');
+      await call(other,'network_logout');
+    }finally{await adminContext.close();}
+  }
   const projects=await call(page,'production_list_projects');
   assert.deepEqual(projects.map(p=>p.stageCount).sort((a,b)=>a-b),[15,34,51]);
   for(const project of projects){
@@ -118,7 +139,38 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
     }
     await page.screenshot({path:path.join(proof,name+'-'+width+'.png')});
   }
-  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
+  await click(page,'[data-close="projectsModal"]');
+  await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
+  await click(page,'#statisticsTab');
+  const chart=id=>'#statisticsMount section[data-widget="'+id+'"]';
+  await page.waitForSelector(chart('enterpriseMix'),{visible:true});
+  await fill(page,'#statisticsMount [data-filter="asOf"]','2027-01-01');
+  const values=sel=>page.$$eval(sel,nodes=>nodes.map(n=>Number(n.textContent)));
+  assert.deepEqual(await values(chart('overdueAge')+' .pc-age-bars b'),[0,100,0,0]);
+  assert.deepEqual(await values(chart('projectReadiness')+' li b'),[3,0,0,0]);
+  assert.deepEqual(await values(chart('enterpriseMix')+' .pc-mix-values b'),[0,0,100]);
+  for(const width of [390,1366]){
+    await page.setViewport({width,height:850,deviceScaleFactor:1});
+    for(const id of ['projectReadiness','overdueAge','enterpriseMix']){
+      const entry=await page.$(chart(id));
+      const fits=await entry.evaluate(el=>[el,...el.querySelectorAll('.pc-ring,li b,li button')].every(n=>{const b=n.getBoundingClientRect();return b.width>0 && b.left>=-1 && b.right<=innerWidth+1}));
+      assert.ok(fits,name+' chart overflow '+id+' '+width);
+      await entry.screenshot({path:path.join(proof,name+'-'+id+'-'+width+'.png')});
+    }
+  }
+  await click(page,chart('enterpriseMix')+' [data-action="filter-group"]');
+  assert.equal(await page.$eval('#statisticsMount [data-filter="enterprise"]',n=>n.value),'Площадка');
+  await click(page,'#statisticsMount [data-action="settings"]');
+  await click(page,'#statisticsMount [data-widget-toggle="overdueAge"]');
+  await click(page,'#statisticsMount [data-action="save-settings"]');
+  await page.waitForSelector('#statisticsMount [data-action="settings"]');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForSelector('#personalPinBtn',{visible:true});
+  await click(page,'#statisticsTab');
+  await page.waitForSelector('#statisticsMount [data-action="settings"]:not([disabled])');
+  assert.equal(await page.$(chart('overdueAge')),null);
+  assert.ok(await page.$(chart('enterpriseMix')));
+  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

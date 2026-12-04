@@ -51,9 +51,9 @@ test('executor filter does not silently narrow the project audit log',()=>{
  assert.equal(m.rows.length,1);assert.equal(m.events.length,2);assert.deepEqual(m.events.map(e=>e.projectId).sort(),[1,2]);
 });
 function dashboardSettings(){const context={PCDomain:D};vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/dashboards/js/dashboard.js'),'utf8'),context);return raw=>JSON.parse(JSON.stringify(context.ProductionDashboards.cleanSettings(raw)));}
-test('single-layout defaults expose six approved widgets without live presets or named views',()=>{
+test('single-layout defaults expose the overview and new chart widgets without live presets or named views',()=>{
  const settings=dashboardSettings()({version:2});
- assert.equal(settings.version,2);assert.equal(settings.columns,2);assert.deepEqual(settings.widgets.filter(w=>w.visible).map(w=>w.id),['participation','enterprises','portfolio','calendar','risks','statuses']);
+ assert.equal(settings.version,2);assert.equal(settings.columns,2);assert.deepEqual(settings.widgets.filter(w=>w.visible).map(w=>w.id),['participation','enterprises','portfolio','calendar','risks','statuses','projectReadiness','overdueAge','enterpriseMix']);
  assert.equal(Object.hasOwn(settings,'preset'),false);assert.equal(Object.hasOwn(settings,'savedViews'),false);assert.equal(settings.legacyArchive,null);
 });
 test('legacy migration keeps order visibility calculation and full widths with an exact archive',()=>{
@@ -65,6 +65,14 @@ test('legacy migration keeps order visibility calculation and full widths with a
 });
 test('v2 layout validation removes duplicate and unknown widgets while retaining full width',()=>{
  const clean=dashboardSettings(),result=clean({version:2,columns:1,widgets:[{id:'participation',visible:true,width:'full'},{id:'participation',visible:false,width:'half'},{id:'unknown',visible:true,width:'full'}]});
- assert.equal(result.columns,1);assert.equal(new Set(result.widgets.map(w=>w.id)).size,9);assert.equal(result.widgets[0].width,'full');assert.equal(result.widgets[0].visible,true);assert.equal(result.widgets.some(w=>w.id==='unknown'),false);
+ assert.equal(result.columns,1);assert.equal(new Set(result.widgets.map(w=>w.id)).size,12);assert.equal(result.widgets[0].width,'full');assert.equal(result.widgets[0].visible,true);assert.equal(result.widgets.some(w=>w.id==='unknown'),false);
  assert.throws(()=>clean({version:3}),/Неподдерживаемый/);
+});
+
+test('chart groups partition overdue days and unrounded project progress',()=>{
+  const projects=[[0,0],[0,4],[1,3],[1,2],[199,200],[2,2]].map(([done,total])=>({done,total}));
+  const overdue=[1,7,8,30,31,60,61,120].map(age=>({daysLeft:-age}));
+  const result=D.chartDistributions({projects,overdue});
+  assert.deepEqual(result,{progress:[1,1,2,1],withoutStages:1,overdueAge:[2,2,2,2]});
+  assert.deepEqual(D.chartDistributions({projects:[],overdue:[]}),{progress:[0,0,0,0],withoutStages:0,overdueAge:[0,0,0,0]});
 });

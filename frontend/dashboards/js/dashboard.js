@@ -9,7 +9,10 @@
     {id:'risks',title:'Этапы, требующие внимания',hint:'От показателя — к конкретной работе',icon:'flag'},
     {id:'statuses',title:'Статусы этапов',hint:'Статус и просрочка учитываются отдельно',icon:'chart'},
     {id:'events',title:'Изменения и подтверждения',hint:'Дата регистрации события, не дата выполнения работ',icon:'clock'},
-    {id:'quality',title:'Проверка дат и планов',hint:'Несогласованные даты требуют проверки',icon:'check'}
+    {id:'quality',title:'Проверка дат и планов',hint:'Несогласованные даты требуют проверки',icon:'check'},
+    {id:'projectReadiness',title:'Готовность проектов',hint:'Доля выполненных этапов в каждом проекте выбранного состава',icon:'chart'},
+    {id:'overdueAge',title:'Длительность просрочки',hint:'Незавершённые этапы по числу дней после срока',icon:'clock'},
+    {id:'enterpriseMix',title:'Состояние этапов по предприятиям',hint:'Доля каждой группы от всех этапов предприятия проекта',icon:'factory'}
   ];
   const paths={grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',factory:'M3 21V9l6 3V6l6 4V3h6v18H3Zm4-5h1m3 0h1m3 0h1',folder:'M3 7V5h6l2 2h10v13H3V7Z',calendar:'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-7a4 4 0 0 1 0 7.75',flag:'M4 22V3m0 1c5-4 10 4 16 0v10c-6 4-11-4-16 0',chart:'M4 20h17M7 16V9m6 7V4m6 12v-5',clock:'M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',check:'m5 12 4 4L19 6',settings:'M4 7h16M4 17h16M8 4v6m8 4v6',refresh:'M20 7v5h-5M4 17v-5h5m-4-4a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',upload:'M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',arrow:'M5 12h14m-5-5 5 5-5 5',close:'m6 6 12 12M6 18 18 6',print:'M6 9V3h12v6M6 18H3v-8h18v8h-3M6 14h12v7H6z',help:'M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',save:'M4 3h13l4 4v14H3V3Zm3 0v6h10V3M7 21v-8h10v8'};
   const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.grid)+'"/></svg>';
@@ -18,8 +21,9 @@
   const number=n=>Number(n).toLocaleString('ru-RU');
   const dateTime=s=>{const d=new Date(s);return Number.isNaN(d.getTime())?'—':d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});};
   const clone=value=>JSON.parse(JSON.stringify(value));
-  const defaults=['participation','enterprises','portfolio','calendar','risks','statuses'];
-  const baseSettings=()=>({version:2,theme:'light',font:'normal',horizon:7,countMode:'all',columns:2,widgets:defs.map(d=>({id:d.id,visible:defaults.includes(d.id),width:d.id==='participation'?'full':'half'})),legacyArchive:null});
+  const chartIds=['projectReadiness','overdueAge','enterpriseMix'];
+  const defaults=['participation','enterprises','portfolio','calendar','risks','statuses',...chartIds];
+  const baseSettings=()=>({version:2,theme:'light',font:'normal',horizon:7,countMode:'all',columns:2,widgets:defs.map(d=>({id:d.id,visible:defaults.includes(d.id),width:['participation','enterpriseMix'].includes(d.id)?'full':'half'})),legacyArchive:null});
   function cleanSettings(input){
     const raw=typeof input==='string'?JSON.parse(input):input;
     if(!raw||typeof raw!=='object'||![1,2].includes(raw.version))throw Error('Неподдерживаемый формат настроек.');
@@ -30,7 +34,7 @@
       for(const w of raw.widgets)if(w&&defs.some(d=>d.id===w.id)&&!seen.has(w.id)){
         seen.add(w.id);result.widgets.push({id:w.id,visible:w.visible!==false,width:w.width==='full'?'full':'half'});
       }
-      for(const w of baseSettings().widgets)if(!seen.has(w.id))result.widgets.push({...w,visible:w.id==='participation'});
+      for(const w of baseSettings().widgets)if(!seen.has(w.id))result.widgets.push({...w,visible:w.id==='participation'||chartIds.includes(w.id)});
     }
     result.legacyArchive=raw.version===1?clone(raw):(raw.legacyArchive&&typeof raw.legacyArchive==='object'?clone(raw.legacyArchive):null);
     return result;
@@ -43,7 +47,7 @@
     let data=D.normalize(options.data||{projects:[],source:{label:'Данные не загружены',asOf:D.today()}});
     let filters={orderNo:'',enterprise:'',executor:'',projectId:'',search:'',asOf:D.today()};
     const ui={modal:null,message:null,tableMode:'overdue',barMetric:'overdue',calendarDay:'',detail:null,expanded:null,returnView:null,printing:false,conflict:null,recovered:null,legacyCandidate:null,saveFailed:false,dragId:null,dragTarget:null,dragCancelled:false};
-    let model,widgetContext=null;
+    let model,distributions,widgetContext=null;
     const current=()=>draft||settings;
     const changed=()=>!!draft&&JSON.stringify(draft)!==JSON.stringify(settings);
     const titleById=id=>defs.find(d=>d.id===id);
@@ -103,7 +107,38 @@
       if(compact())return meta+'<div class="pc-overview-list">'+visibleRows(p.members).map(m=>'<article class="'+(m.highlighted?'pc-member-highlight':'')+'"><div><strong>'+esc(m.executor)+'</strong><div class="pc-share-label"><strong>'+pct(m.sharePercent)+'</strong><span>'+m.assigned+' из '+p.total+' этапов заказа</span></div><div class="pc-share-track"><span class="pc-share-all" style="width:'+m.sharePercent+'%"><span class="pc-share-done" style="width:'+m.donePercent+'%"></span></span></div><small>Выполнено '+m.done+' из '+m.assigned+' · '+pct(m.donePercent)+'</small></div></article>').join('')+'</div>'+previewCount(p.members.length,'исполнителей')+note;
       return meta+'<div class="pc-table-wrap"><table class="pc-table pc-participation-table"><thead><tr><th>Соисполнитель</th><th>Доля этапов заказа</th><th>Назначено</th><th>Выполнено</th><th>Выполнено из назначенных</th><th>Просрочено</th></tr></thead><tbody>'+p.members.map(m=>'<tr class="'+(m.highlighted?'pc-member-highlight':'')+'"><td><button class="pc-member-name" data-action="filter-group" data-type="executor" data-value="'+esc(m.executor)+'">'+esc(m.executor)+'</button></td><td><div class="pc-share-label"><strong>'+pct(m.sharePercent)+'</strong><span>'+m.assigned+' из '+p.total+'</span></div><div class="pc-share-track"><span class="pc-share-all" style="width:'+m.sharePercent+'%"><span class="pc-share-done" style="width:'+m.donePercent+'%"></span></span></div></td><td>'+m.assigned+'</td><td>'+m.done+'</td><td><span class="pc-member-completion">'+pct(m.donePercent)+'</span><small>'+m.done+' из '+m.assigned+'</small></td><td>'+(m.overdue?badge('⚠ '+m.overdue,'danger'):'0')+'</td></tr>').join('')+'</tbody></table></div><div class="pc-participation-legend"><span><i class="pc-share-legend-all"></i>Назначенные этапы</span><span><i class="pc-share-legend-done"></i>Выполненная часть</span></div>'+note;
     }
-    const widgets={participation:participationWidget,enterprises:()=>renderBars(model.enterprises,'enterprise'),executors:()=>renderBars(model.executors,'executor'),portfolio,calendar,risks:riskTable,statuses:statusWidget,events:eventWidget,quality};
+    function projectReadiness(){
+      const counts=distributions.progress, total=model.projects.length-distributions.withoutStages;
+      const note=distributions.withoutStages?'<p class="pc-footnote">Проектов без этапов: '+number(distributions.withoutStages)+'</p>':'';
+      if(!total)return empty('Нет проектов с этапами по выбранным условиям.')+note;
+      const labels=['Нет выполненных этапов','Выполнено меньше половины','Выполнена минимум половина, есть открытые этапы','Все этапы выполнены'];
+      let end=0;
+      const slices=counts.map((count,i)=>{
+        const start=end;end+=count;
+        return 'var(--pc-band-'+i+') '+(start*100/total)+'% '+(end*100/total)+'%';
+      });
+      const legend=labels.map((label,i)=>'<li><i class="pc-swatch" style="background:var(--pc-band-'+i+')"></i><span>'+label+'</span><b>'+number(counts[i])+'</b></li>').join('');
+      return '<div class="pc-readiness"><div class="pc-ring" aria-hidden="true" style="background-image:conic-gradient('+slices.join(',')+')"><span>'+number(total)+'</span></div><div><strong>Проектов с этапами: '+number(total)+'</strong><ul class="pc-chart-legend">'+legend+'</ul></div></div>'+note;
+    }
+    function overdueAge(){
+      if(!model.overdue.length)return empty('На дату расчёта просроченных этапов нет.');
+      const labels=['1–7 дней','8–30 дней','31–60 дней','61 день и больше'];
+      const counts=distributions.overdueAge, max=Math.max(...counts);
+      const bars=counts.map((count,i)=>'<li><span>'+labels[i]+'</span><span class="pc-age-track" aria-hidden="true"><i style="width:'+count*100/max+'%"></i></span><b>'+number(count)+'</b></li>').join('');
+      return '<strong>Просрочено этапов: '+number(model.overdue.length)+'</strong><ul class="pc-age-bars">'+bars+'</ul>';
+    }
+    function enterpriseMix(){
+      if(!model.enterprises.length)return empty('Нет предприятий с этапами по выбранным условиям.');
+      const labels=['Выполнено','В пределах срока','Просрочено'];
+      const rows=visibleRows(model.enterprises).map(group=>{
+        const counts=[group.done,group.active-group.overdue,group.overdue];
+        const bar=counts.map((n,i)=>'<i class="pc-mix-'+i+'" style="width:'+n*100/group.total+'%"></i>').join('');
+        const values=labels.map((label,i)=>'<span>'+label+' <b>'+number(counts[i])+'</b></span>').join('');
+        return '<li><button class="pc-member-name" data-action="filter-group" data-type="enterprise" data-value="'+esc(group.name)+'">'+esc(group.name)+'</button><span class="pc-mix-track" aria-hidden="true">'+bar+'</span><div class="pc-mix-values">'+values+'</div></li>';
+      });
+      return '<ul class="pc-mix-rows">'+rows.join('')+'</ul>'+previewCount(model.enterprises.length,'предприятий');
+    }
+    const widgets={projectReadiness,overdueAge,enterpriseMix,participation:participationWidget,enterprises:()=>renderBars(model.enterprises,'enterprise'),executors:()=>renderBars(model.executors,'executor'),portfolio,calendar,risks:riskTable,statuses:statusWidget,events:eventWidget,quality};
     function settingSelect(key,label,choices){return '<label data-setting-field="'+key+'">'+label+'<select data-setting="'+key+'" data-focus="setting-'+key+'" '+(saving?'disabled':'')+'>'+choices.map(([value,text])=>'<option value="'+value+'" '+(current()[key]===value?'selected':'')+'>'+text+'</option>').join('')+'</select></label>';}
     function editor(){
       if(!draft||ui.printing)return '';
@@ -150,6 +185,7 @@
     }
     function render(){
       if(destroyed)return;model=D.analyse(data,filters,current());
+      distributions=D.chartDistributions(model);
       const active=document.activeElement,focus=active&&element.contains(active)?active.getAttribute('data-focus'):null,selection=active&&typeof active.selectionStart==='number'?[active.selectionStart,active.selectionEnd]:null;
       const oldBody=element.querySelector('.pc-dialog-body'),modalScroll=oldBody?oldBody.scrollTop:0;
       const theme=current().theme==='system'?(media.matches?'dark':'light'):current().theme;

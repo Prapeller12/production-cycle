@@ -27,3 +27,8 @@
 @media(max-width:900px){.audit-user{flex-wrap:wrap}.audit-user-tools{margin-left:0}.user-admin-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.user-admin-panel{padding:14px}.user-admin-form{grid-template-columns:minmax(0,1fr)}.user-admin-metrics{grid-template-columns:minmax(0,1fr)}.user-admin-head{align-items:flex-start}}
 @media print{.user-admin-panel{display:none!important}}
+
+.appbar .session-enterprise {
+  max-width:100%;min-width:0;overflow-wrap:anywhere;
+  font-size:13px;font-weight:600;line-height:1.35;
+}

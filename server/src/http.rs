@@ -46,12 +46,21 @@ impl App {
         if command.starts_with("exchange_") {return self.exchange(command,&args,token,local);}
         match command {
             "network_status" => {
-                if let Ok(current)=self.sessions.user(token){
+                let mut status=self.sessions.status(token);
+                if status["active"]==true {
                     let users=self.db.list_audit_users()?;
-                    let valid=match current{Some(current)=>users.iter().any(|u|u.id==current.id&&u.active&&u.key_fingerprint==current.key_fingerprint&&u.role==current.role),None=>users.is_empty()};
-                    if !valid{self.sessions.logout(token);}
+                    match self.sessions.user(token)? {
+                        Some(old)=>{
+                            if let Some(user)=users.iter().find(|u|u.id==old.id && u.active && u.key_fingerprint==old.key_fingerprint && u.role==old.role){
+                                status["enterprise"]=json!(user.enterprise);
+                                status["displayName"]=json!(user.display_name);
+                            }else{self.sessions.logout(token);status=self.sessions.status(token);}
+                        }
+                        None if !users.is_empty()=>{self.sessions.logout(token);status=self.sessions.status(token);}
+                        None=>{}
+                    }
                 }
-                return value(self.sessions.status(token));
+                return value(status);
             }
             "audit_list_users" => return value(self.db.list_audit_users()?),
             "network_login" => {
@@ -61,9 +70,15 @@ impl App {
                     if !local { return Err("Первичная настройка выполняется на самом сервере: откройте https://localhost:8443 и создайте администратора.".into()); }
                     if id.is_some() { return Err("Сначала создайте администратора.".into()); } None
                 } else { Some(self.db.authorize_user(id.ok_or("Выберите профиль")?, &arg::<String>(&args,"pin")?)?) };
-                let role=user.as_ref().map(|u|u.role.clone());
+                let profile=user.as_ref().map(|u| (u.role.clone(),u.enterprise.clone(),u.display_name.clone()));
                 let (mut result, cookie) = self.sessions.login(token, user)?;
-                result["role"]=json!(role);
+                if result["state"]=="active" {
+                    if let Some((role,enterprise,name))=profile {
+                        result["role"]=json!(role);
+                        result["enterprise"]=json!(enterprise);
+                        result["displayName"]=json!(name);
+                    }
+                }
                 return Ok(Reply { value: result, cookie });
             }
             "network_logout" | "network_finish_eviction" => {

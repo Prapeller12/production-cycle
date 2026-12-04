@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 const MAX_BYTES: u64 = 256 * 1024;
 const FORMAT: &str = "production-cycle-statistics-preferences-v2";
-const WIDGETS: [&str; 9] = ["participation", "enterprises", "portfolio", "calendar", "executors", "risks", "statuses", "events", "quality"];
+const BASE_WIDGETS: [&str; 9] = ["participation", "enterprises", "portfolio", "calendar", "executors", "risks", "statuses", "events", "quality"];
+const CHART_WIDGETS: [&str; 3] = ["projectReadiness", "overdueAge", "enterpriseMix"];
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,13 +96,14 @@ pub fn validate_settings(value:&Value)->Result<(),String>{
         || !matches!(value["columns"].as_u64(),Some(1|2)) {return Err("Неподдерживаемый формат настроек статистики v2.".into())}
     let widgets=value["widgets"].as_array().ok_or("Не задан порядок блоков.")?;
     let mut seen=HashSet::new();
-    if widgets.len()!=WIDGETS.len(){return Err("В настройках должен присутствовать каждый блок статистики.".into())}
+    if widgets.len()!=BASE_WIDGETS.len() && widgets.len()!=BASE_WIDGETS.len()+CHART_WIDGETS.len(){return Err("В настройках должен присутствовать каждый блок статистики.".into())}
     for widget in widgets {
         let w=widget.as_object().ok_or("Некорректный блок статистики.")?;
         let id=widget["id"].as_str().ok_or("Не задан блок статистики.")?;
-        if w.keys().any(|k|!["id","visible","width"].contains(&k.as_str())) || !WIDGETS.contains(&id) || !seen.insert(id)
+        if w.keys().any(|k|!["id","visible","width"].contains(&k.as_str())) || !(BASE_WIDGETS.contains(&id)||CHART_WIDGETS.contains(&id)) || !seen.insert(id)
             || !widget["visible"].is_boolean() || !matches!(widget["width"].as_str(),Some("half"|"full")) {return Err("Некорректный порядок или видимость блоков.".into())}
     }
+    if !BASE_WIDGETS.iter().all(|id|seen.contains(id)){return Err("Отсутствует основной блок статистики.".into())}
     if let Some(archive)=object.get("legacyArchive") {validate_archive(archive)?;}
     if serde_json::to_vec(value).map_err(|e|e.to_string())?.len()>240*1024{return Err("Настройки и архив превышают 240 КиБ.".into())}
     Ok(())
@@ -277,7 +279,16 @@ mod tests {
         fn runtime(&self,share:&str,pc:&str)->StatisticsPreferences{StatisticsPreferences::from_folders(self.0.join(share),Ok(self.0.join(pc)),true)}
     }
     impl Drop for Fixture {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-    fn settings(columns:u64)->Value{json!({"version":2,"theme":"light","font":"normal","horizon":14,"countMode":"leaves","columns":columns,"widgets":WIDGETS.iter().map(|id|json!({"id":id,"visible":true,"width":"half"})).collect::<Vec<_>>(),"legacyArchive":null})}
+    #[test]
+    fn previous_layout_and_complete_chart_layout_can_be_read() {
+        let mut legacy=settings(2);
+        legacy["widgets"].as_array_mut().unwrap().truncate(BASE_WIDGETS.len());
+        assert!(validate_settings(&legacy).is_ok());
+        legacy["widgets"][0]["id"]=json!("enterpriseMix");
+        assert!(validate_settings(&legacy).is_err());
+        assert!(validate_settings(&settings(1)).is_ok());
+    }
+    fn settings(columns:u64)->Value{json!({"version":2,"theme":"light","font":"normal","horizon":14,"countMode":"leaves","columns":columns,"widgets":BASE_WIDGETS.iter().chain(CHART_WIDGETS.iter()).map(|id|json!({"id":id,"visible":true,"width":"half"})).collect::<Vec<_>>(),"legacyArchive":null})}
 
     #[test]
     fn confirmed_settings_cross_pcs_but_not_profiles_or_workspaces(){

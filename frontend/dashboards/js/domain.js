@@ -66,6 +66,25 @@
     const projectIds=new Set(selected.map(p=>p.projectId));const events=data.events.filter(e=>projectIds.has(e.projectId)).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
     return {asOf,horizon,projects,rows,active,overdue,done,events,enterprises:group('enterprise'),executors:group('executor'),counts:{projects:projects.length,activeProjects:projects.filter(p=>!p.projectDone).length,projectOverdue:projects.filter(p=>p.projectOverdue).length,total:rows.length,done:done.length,active:active.length,overdue:overdue.length,heldOverdue:overdue.filter(s=>s.status==='hold').length,hold:rows.filter(s=>s.status==='hold').length,today:active.filter(s=>s.daysLeft===0).length,dueSoon:active.filter(s=>s.daysLeft>=1&&s.daysLeft<=horizon).length,donePercent:rows.length?Math.round(done.length/rows.length*100):0},statuses:STATUSES.map(status=>({status,label:labels[status],count:rows.filter(s=>s.status===status).length})),calendar:Array.from({length:horizon+1},(_,i)=>({date:addDays(asOf,i),count:active.filter(s=>s.daysLeft===i).length})),quality:{emptyProjects:projects.filter(p=>!p.stages.length).length,afterProject:rows.filter(s=>s.deadline>s.projectDeadline).length,afterParent:rows.filter(s=>s.parentDeadline&&s.deadline>s.parentDeadline).length}};
   }
+  function chartDistributions(model){
+    const progress=[0,0,0,0], overdueAge=[0,0,0,0];
+    let withoutStages=0;
+    for(const project of model.projects){
+      if(!project.total){withoutStages++;continue;}
+      if(!project.done)progress[0]++;
+      else if(project.done===project.total)progress[3]++;
+      else if(project.done*2<project.total)progress[1]++;
+      else progress[2]++;
+    }
+    for(const stage of model.overdue){
+      const age=-stage.daysLeft;
+      if(age<=7)overdueAge[0]++;
+      else if(age<=30)overdueAge[1]++;
+      else if(age<=60)overdueAge[2]++;
+      else overdueAge[3]++;
+    }
+    return {progress,withoutStages,overdueAge};
+  }
   function csvCell(value){let s=String(value??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
   function participation(data,filters={},settings={},requestedOrder=''){
     // Keep the whole order as denominator when one performer is highlighted.
@@ -81,5 +100,5 @@
     return {orders,orderNo,total,doneTotal,donePercent:percent(doneTotal,total),projectCount:all.projects.filter(p=>p.orderNo===orderNo).length,members};
   }
   function toCSV(rows){const head=['ID проекта','Номер заказа','Проект','Предприятие проекта','UID этапа','Этап','Исполнитель','Статус','Начало','Срок исполнения','Дней до срока','Комментарий'];return '\uFEFF'+[head,...rows.map(s=>[s.projectId,s.orderNo,s.projectName,s.enterprise,s.uid,s.title,s.executor,labels[s.status],s.start,s.deadline,s.daysLeft,s.comment])].map(row=>row.map(csvCell).join(';')).join('\r\n');}
-  return Object.freeze({normalize,analyse,participation,validDate,today,days,addDays,toCSV,labels});
+  return Object.freeze({normalize,analyse,chartDistributions,participation,validDate,today,days,addDays,toCSV,labels});
 });

@@ -290,7 +290,7 @@ async function createAuditUser(){
  if(pin!==pinConfirm){$('auditUserError').innerHTML='<div class="notice err">Введённые PIN не совпадают.</div>';$('newAuditUserPinConfirm').focus();return}
  if(!bootstrap&&(!adminUserId||!adminPin)){$('auditUserError').innerHTML='<div class="notice err">Введите свой PIN администратора.</div>';$('authorizingUserPin').focus();return}
  const input={displayName,enterprise:$('newAuditUserEnterprise').value.trim(),pin,role:bootstrap?'admin':$('newAuditUserRole').value,isAdmin:false,adminUserId,adminPin};$('createAuditUserBtn').disabled=true;
- try{const user=await B.createAuditUser(input);if(epoch!==networkEpoch)return;if(networkMode&&bootstrap){try{const login=await B.networkLogin(user.id,pin);if(epoch!==networkEpoch)return;if(login.state!=='active')throw Error('Повторите вход в программу.');activateNetworkSession({active:true,userId:user.id,occupied:login.occupied,maximum:login.maximum,displayName:user.displayName,role:user.role},false);adminSession=user;$('adminSessionLabel').textContent='Администратор: '+user.displayName}catch(error){if(epoch!==networkEpoch)return;await initializeNetworkMode();message('err','Профиль создан. Повторите вход: '+error)}}$('newAuditUserName').value='';$('newAuditUserEnterprise').value='';$('newAuditUserPin').value='';$('newAuditUserPinConfirm').value='';$('authorizingUserPin').value='';$('auditUserError').innerHTML=`<div class="notice ok">Создан профиль «${escapeHtml(user.displayName)}» (${escapeHtml(roleLabel(user.role))}). Отпечаток ключа: ${escapeHtml(user.keyFingerprint)}.</div>`;await refreshAuditUsers();if(!adminSession&&user.role==='admin'){$('adminSessionLabel').textContent=`Администратор: ${user.displayName}`;$('createUserDetails').open=false}}catch(e){$('auditUserError').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}finally{$('createAuditUserBtn').disabled=false}
+ try{const user=await B.createAuditUser(input);if(epoch!==networkEpoch)return;if(networkMode&&bootstrap){try{const login=await B.networkLogin(user.id,pin);if(epoch!==networkEpoch)return;if(login.state!=='active')throw Error('Повторите вход в программу.');activateNetworkSession({active:true,userId:user.id,occupied:login.occupied,maximum:login.maximum,displayName:user.displayName,role:user.role,enterprise:user.enterprise},false);adminSession=user;$('adminSessionLabel').textContent='Администратор: '+user.displayName}catch(error){if(epoch!==networkEpoch)return;await initializeNetworkMode();message('err','Профиль создан. Повторите вход: '+error)}}$('newAuditUserName').value='';$('newAuditUserEnterprise').value='';$('newAuditUserPin').value='';$('newAuditUserPinConfirm').value='';$('authorizingUserPin').value='';$('auditUserError').innerHTML=`<div class="notice ok">Создан профиль «${escapeHtml(user.displayName)}» (${escapeHtml(roleLabel(user.role))}). Отпечаток ключа: ${escapeHtml(user.keyFingerprint)}.</div>`;await refreshAuditUsers();if(!adminSession&&user.role==='admin'){$('adminSessionLabel').textContent=`Администратор: ${user.displayName}`;$('createUserDetails').open=false}}catch(e){$('auditUserError').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}finally{$('createAuditUserBtn').disabled=false}
 }
 async function verifyAudit(){const userId=Number($('verifyAdmin').value),pin=$('verifyAdminPin').value;if(!userId||!pin){$('auditVerification').innerHTML='<div class="notice err">Выберите администратора и введите PIN.</div>';return}try{const result=await B.verifyAuditLog(userId,pin,Number.isSafeInteger(state.databaseId)?state.databaseId:null),ok=result.invalidEvents===0;$('auditVerification').innerHTML=`<div class="notice ${ok?'ok':'err'}"><b>${ok?'Проверка пройдена':'Обнаружены нарушения'}.</b> Проверено: ${result.checkedEvents}; действительных: ${result.validEvents}; ошибок: ${result.invalidEvents}.<br>${result.errors.map(escapeHtml).join('<br>')}</div>`;await loadAuditEvents()}catch(e){$('auditVerification').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
 
@@ -458,7 +458,13 @@ function printGantt(size){
 }
 
 function desktopLocal(){return window.ProductionServer?Boolean(window.__PRODUCTION_SERVER__.offline):window.ProductionDesktop&&!window.ProductionShared}
+function showSessionEnterprise(name){
+ const label=$('sessionEnterprise');
+ label.hidden=typeof name!=='string';
+ label.textContent=label.hidden?'':name?'Моё предприятие: '+name:'Предприятие не назначено';
+}
 function updateNetworkState(status,text=''){
+ if(status?.active&&status.userId!=null&&typeof status.enterprise==='string')showSessionEnterprise(status.enterprise);
  if(status&&typeof status.role==='string'){networkSessionRole=status.role;updateUserActions()}
  const chip=$('networkState');if(!networkMode){chip.hidden=true;return}chip.hidden=false;
  const occupied=status?.occupied??0,maximum=status?.maximum??SESSION_LIMIT;chip.className='network-state '+(status?.active?'connected':'waiting');
@@ -471,6 +477,7 @@ function lockNetworkWorkspace(locked){
  $('networkLogoutBtn').hidden=!networkMode||!networkSessionActive;
 }
 function clearNetworkIdentity(){
+ showSessionEnterprise(null);
  projectCatalog.clear();
  resetStatistics();
  window.ProductionDbExchange.reset();networkSessionUserId=null;networkSessionRole=null;adminSession=null;pendingSignatureAction=null;importCandidate=null;importFile=null;importReadVersion++;dictionaryEntries=[];updateUserActions();
@@ -522,7 +529,7 @@ async function logoutNetworkSession(){
 }
 async function submitNetworkLogin(){
  const button=$('networkLoginBtn'),statusBox=$('networkLoginStatus'),userId=$('networkLoginUser').value;if(button.disabled||networkTransition)return;button.disabled=true;statusBox.className='network-login-status';statusBox.textContent=desktopLocal()?'Проверяем PIN…':'Проверяем PIN и свободное место…';
- try{const result=await B.networkLogin(userId?Number(userId):null,$('networkLoginPin').value);if(result.state==='active'||result.state==='standalone'){activateNetworkSession({active:true,userId:userId?Number(userId):null,occupied:result.occupied,maximum:result.maximum,displayName:$('networkLoginUser').selectedOptions[0]?.textContent||'',role:result.role||null});return}statusBox.className='network-login-status error';statusBox.textContent=result.state==='full'?`Все места заняты (${result.maximum} из ${result.maximum}). Закройте программу на одном из компьютеров и повторите вход.`:'Администратор запросил освобождение места. Подождите несколько секунд и нажмите «Войти» ещё раз.'}
+ try{const result=await B.networkLogin(userId?Number(userId):null,$('networkLoginPin').value);if(result.state==='active'||result.state==='standalone'){activateNetworkSession({active:true,userId:userId?Number(userId):null,occupied:result.occupied,maximum:result.maximum,displayName:result.displayName||$('networkLoginUser').selectedOptions[0]?.textContent||'',role:result.role||null,enterprise:result.enterprise});return}statusBox.className='network-login-status error';statusBox.textContent=result.state==='full'?`Все места заняты (${result.maximum} из ${result.maximum}). Закройте программу на одном из компьютеров и повторите вход.`:'Администратор запросил освобождение места. Подождите несколько секунд и нажмите «Войти» ещё раз.'}
  catch(error){statusBox.className='network-login-status error';statusBox.textContent=String(error)}finally{button.disabled=false}
 }
 function setLoginDirectory(users){
