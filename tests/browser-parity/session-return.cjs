@@ -6,10 +6,12 @@ async function verifySessionReturn({page, url, reviewer, admin, fill, click}) {
   const other = await page.browserContext().newPage();
   try {
     async function signOutInOtherTab() {
+      await other.bringToFront();
       await other.goto(url, {waitUntil:'domcontentloaded'});
       await other.waitForSelector('#networkLogoutBtn:not([hidden])');
       await click(other, '#networkLogoutBtn');
       await other.waitForSelector('#networkLoginModal.open');
+      await page.bringToFront();
       await page.waitForSelector('#networkLoginModal.open');
       await page.waitForFunction(() => [...document.querySelector('#networkLoginUser').options].some(option => Number(option.value) > 0));
       assert.equal(await page.$eval('#projectName', input => input.value), '');
@@ -19,9 +21,9 @@ async function verifySessionReturn({page, url, reviewer, admin, fill, click}) {
       await fill(page, '#networkLoginUser', String(user.id));
       await fill(page, '#networkLoginPin', '837492');
       await click(page, '#networkLoginBtn');
-      await page.waitForSelector('#networkLogoutBtn:not([hidden])');
-      await page.waitForFunction(() => !document.querySelector('#networkLoginModal').classList.contains('open'));
+      await page.waitForFunction(() => !document.getElementById('networkLoginModal').classList.contains('open') && !document.getElementById('networkLogoutBtn').hidden, {polling:100});
     }
+    await page.bringToFront();
     await click(page, '#registryTab');
     await fill(page, '#projectName', marker);
     await signOutInOtherTab();
