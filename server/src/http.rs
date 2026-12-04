@@ -161,6 +161,12 @@ impl App {
                 value(result)
             }
             "network_save_draft" => {
+                // Older clients omit the owner. Current browser tabs bind queued drafts to the active profile.
+                if let Some(owner) = args.get("ownerId") {
+                    if owner.as_i64() != Some(current.id) {
+                        return Err("Профиль изменился. Черновик не записан.".into());
+                    }
+                }
                 let snapshot: ProductionSnapshot = arg(&args,"snapshot")?;
                 let session = format!("{:x}",Sha256::digest(token.as_bytes()));
                 let folder=self.data.join("drafts").join(current.id.to_string()).join(&session[..16]);

@@ -3,7 +3,9 @@
 'use strict';
 const {STATUS}=Production.config;
 const D=Production.domain, J=Production.projectFile, B=Production.backend;
-let state={databaseId:null,project:{name:'',orderNo:'',initiator:'',executor:'',addressees:'',start:'',deadline:''},stages:[],nextSeq:1,collapsed:{}};
+function emptyProject(){return {databaseId:null,project:{name:'',orderNo:'',initiator:'',executor:'',addressees:'',start:'',deadline:''},stages:[],nextSeq:1,collapsed:{}}}
+let state=emptyProject();
+let interruptedWorkspace=null;
 let editStageUid=null, previewKind='out', exportCache=null,completionFilter='active',activeView='registry',ganttScale='quarter',hideDependentStages=false,structureCollapsed=true,importFile=null,importCandidate=null,importReadVersion=0,dictionaryEntries=[],deadlineControlItems=[],auditUsers=[],pendingSignatureAction=null,persistedStatuses=new Map(),adminSession=null,onboardingStep=0;
 let networkMode=false,networkSessionActive=false,networkSessionUserId=null,networkSessionRole=null,networkTimer=null,networkDraftTimer=null,lastNetworkDraftFingerprint='',networkEvictionStarted=false,networkTransition=false,networkPollPending=null,networkDraftPending=null,networkEpoch=0;
 const modalReturnFocus=new Map();
@@ -476,6 +478,10 @@ function lockNetworkWorkspace(locked){
  $('profilesBtn').disabled=locked;$('auditBtn').disabled=locked;
  $('networkLogoutBtn').hidden=!networkMode||!networkSessionActive;
 }
+function clearProjectWorkspace(){
+ state=emptyProject();savedSnapshot=null;persistedStatuses=new Map();lastNetworkDraftFingerprint='';
+ syncForm();render();
+}
 function clearNetworkIdentity(){
  showSessionEnterprise(null);
  projectCatalog.clear();
@@ -493,15 +499,27 @@ async function flushNetworkDraft(force){
  if(networkDraftPending){await networkDraftPending.catch(()=>{});return flushNetworkDraft(force)}
  if(!networkMode||!networkSessionActive||(window.ProductionServer&&!networkSessionUserId))return true;
  const fingerprint=J.fingerprint(state);if(!force&&fingerprint===lastNetworkDraftFingerprint)return true;
- const pending=B.networkSaveDraft(state);networkDraftPending=pending;
- try{const result=await pending;lastNetworkDraftFingerprint=fingerprint;if(result.location==='localRecoveryQueue')updateNetworkState({active:true,occupied:'?',maximum:SESSION_LIMIT},'Сеть недоступна · черновик сохранён на этом компьютере');return true}
- catch(error){updateNetworkState({active:false,occupied:'?',maximum:SESSION_LIMIT},'Нет связи · изменения остаются на этом компьютере');return false}
+ const epoch=networkEpoch;
+ const pending=B.networkSaveDraft(state,networkSessionUserId);networkDraftPending=pending;
+ try{const result=await pending;if(epoch!==networkEpoch)return false;lastNetworkDraftFingerprint=fingerprint;if(result.location==='localRecoveryQueue')updateNetworkState({active:true,occupied:'?',maximum:SESSION_LIMIT},'Сеть недоступна · черновик сохранён на этом компьютере');return true}
+ catch(error){if(epoch===networkEpoch)updateNetworkState({active:false,occupied:'?',maximum:SESSION_LIMIT},'Нет связи · изменения остаются на этом компьютере');return false}
  finally{if(networkDraftPending===pending)networkDraftPending=null}
 }
 async function pollNetworkSession(){
  if(!networkMode||networkTransition||networkEvictionStarted||networkPollPending)return;
  const epoch=networkEpoch,pending=B.networkStatus();networkPollPending=pending;
- try{const status=await pending;if(epoch!==networkEpoch)return;updateNetworkState(status);
+ try{const status=await pending;if(epoch!==networkEpoch)return;
+  if(window.ProductionServer&&networkSessionActive&&networkSessionUserId!==null&&(!status.active||status.userId!==networkSessionUserId)){
+   const ownerId=networkSessionUserId;
+   interruptedWorkspace={ownerId,state,savedSnapshot,persistedStatuses};
+   networkEpoch++;networkSessionActive=false;clearTimeout(networkDraftTimer);
+   clearNetworkIdentity();clearProjectWorkspace();lockNetworkWorkspace(true);
+   if(status.active&&status.userId){activateNetworkSession(status);return}
+   await initializeNetworkMode();
+   if(!networkSessionActive&&!$('networkLoginBtn').disabled)$('networkLoginStatus').textContent='Сеанс завершён. Войдите под своим профилем, чтобы продолжить работу.';
+   return;
+  }
+  updateNetworkState(status);
   if(networkSessionActive&&!status.active){networkEpoch++;networkSessionActive=false;clearNetworkIdentity();clearTimeout(networkDraftTimer);lockNetworkWorkspace(true);$('networkLoginPin').value='';$('networkLoginModal').classList.add('open');$('networkLoginStatus').className='network-login-status error';$('networkLoginStatus').textContent='Сеанс завершён. Войдите повторно. Несохранённый проект остаётся в этом окне.';return}
   if(status.evictionRequested){networkEvictionStarted=true;updateNetworkState(status,'Входит администратор · сохраняем черновик и закрываем сеанс…');if(!await flushNetworkDraft(true))throw Error('Не удалось сохранить черновик');await B.networkFinishEviction();}
  }
@@ -509,6 +527,12 @@ async function pollNetworkSession(){
  finally{if(networkPollPending===pending)networkPollPending=null;networkEvictionStarted=false}
 }
 function activateNetworkSession(status,showOnboarding=true){
+ if(interruptedWorkspace){
+   if(interruptedWorkspace.ownerId===status.userId){
+     ({state,savedSnapshot,persistedStatuses}=interruptedWorkspace);syncForm();render();
+   }
+   interruptedWorkspace=null;
+ }
  networkEpoch++;networkSessionActive=true;networkSessionUserId=Number.isSafeInteger(status.userId)&&status.userId>0?status.userId:null;networkSessionRole=status.role||null;lockNetworkWorkspace(false);$('networkLoginModal').classList.remove('open');$('networkLoginPin').value='';updateNetworkState(status);startNetworkPolling();void pollNetworkSession();scheduleNetworkDraft();
  if(window.ProductionServer&&networkSessionUserId!==null)void refreshAutocomplete();
  if((window.ProductionServer||window.ProductionDesktop)&&networkSessionUserId!==null)setTimeout(()=>void maybeShowOnboarding(),250);else if(showOnboarding&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250);
@@ -521,8 +545,7 @@ async function logoutNetworkSession(){
  networkTransition=true;networkEpoch++;clearTimeout(networkDraftTimer);$('networkLogoutBtn').disabled=true;lockNetworkWorkspace(true);
  try{
   if(!await flushNetworkDraft(true))throw Error('Не удалось сохранить черновик. Сеанс оставлен открытым; повторите выход.');
-  await B.networkLogout();networkSessionActive=false;clearNetworkIdentity();lastNetworkDraftFingerprint='';
-  state={databaseId:null,project:{name:'',orderNo:'',initiator:'',executor:'',addressees:'',start:'',deadline:''},stages:[],nextSeq:1,collapsed:{}};savedSnapshot=null;persistedStatuses=new Map();syncForm();render();setWorkspace('registry');
+  await B.networkLogout();networkSessionActive=false;interruptedWorkspace=null;clearNetworkIdentity();clearProjectWorkspace();
   await initializeNetworkMode();
  }catch(error){message('err',String(error))}
  finally{networkTransition=false;$('networkLogoutBtn').disabled=false;lockNetworkWorkspace(!networkSessionActive);void pollNetworkSession()}
@@ -559,7 +582,7 @@ async function initializeNetworkMode(){
  catch(error){networkMode=true;lockNetworkWorkspace(true);$('networkLoginModal').classList.add('open');$('networkLoginBtn').disabled=true;$('networkLoginStatus').className='network-login-status error';$('networkLoginStatus').textContent=(desktopLocal()?'Не удалось открыть локальную базу: ':'Не удалось открыть общую рабочую папку: ')+error}
 }
 
-function newProject(){if((state.project.name||state.stages.length)&&!confirm('Очистить текущий проект и начать новый?'))return;state={databaseId:null,project:{name:'',orderNo:'',initiator:'',executor:'',addressees:'',start:'',deadline:''},stages:[],nextSeq:1,collapsed:{}};savedSnapshot=null;persistedStatuses=new Map();syncForm();render();refreshAutocomplete();message('ok','Создан новый пустой проект.')}
+function newProject(){if((state.project.name||state.stages.length)&&!confirm('Очистить текущий проект и начать новый?'))return;state=emptyProject();savedSnapshot=null;persistedStatuses=new Map();syncForm();render();refreshAutocomplete();message('ok','Создан новый пустой проект.')}
 function loadDemo(){if((state.project.name||state.stages.length)&&!confirm('Заменить текущий проект демонстрационным?'))return;state={databaseId:null,project:{name:'Демонстрационный заказ №924',orderNo:'924',initiator:'Производственная дирекция',executor:'Исполнитель А',addressees:'Производственная дирекция',start:'2026-06-01',deadline:'2026-11-30'},nextSeq:9,collapsed:{},stages:[
 {uid:'d1',seq:1,sort:1,parentUid:null,title:'Модуль А',executor:'Исполнитель А',addressees:'Производственная дирекция',start:'2026-06-01',deadline:'2026-06-30',status:'work'},
 {uid:'d2',seq:2,sort:2,parentUid:null,title:'Модуль Б',executor:'Исполнитель А',addressees:'Производственная дирекция',start:'2026-06-01',deadline:'2026-06-30',status:'work'},

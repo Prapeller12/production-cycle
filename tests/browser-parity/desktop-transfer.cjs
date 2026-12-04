@@ -177,7 +177,8 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await page.waitForSelector('#statisticsMount [data-action="settings"]:not([disabled])');
   assert.equal(await page.$(chart('overdueAge')),null);
   assert.ok(await page.$(chart('enterpriseMix')));
-  const result={browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
+  if(name==='chrome')await require('./session-return.cjs').verifySessionReturn({page,url,reviewer,admin,fill,click});
+  const result={sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

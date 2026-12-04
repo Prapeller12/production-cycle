@@ -131,9 +131,11 @@
     if(!native())return {state:'standalone',occupied:1,maximum:1};
     return invoke('network_login',{userId:userId!==null&&userId!==undefined&&String(userId).trim()!==''&&Number.isSafeInteger(Number(userId))&&Number(userId)>0?Number(userId):null,pin:String(pin||'')});
   }
-  async function networkSaveDraft(state){
+  async function networkSaveDraft(state,ownerId){
     if(!native())return {location:'standalone',savedAt:new Date().toISOString()};
-    return invoke('network_save_draft',{snapshot:toSnapshot(state)});
+    const args={snapshot:toSnapshot(state)};
+    if(window.ProductionServer)args.ownerId=ownerId;
+    return invoke('network_save_draft',args);
   }
   async function networkLogout(){
     if(!native())return true;
