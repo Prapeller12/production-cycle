@@ -1,90 +1,193 @@
 {
   "application": "ProductionCycle",
   "architecture": "browser-server-windows-x64",
-  "artifact": "ProductionCycle_Web_100_Windows_x64.zip",
-  "artifactSizeBytes": 5698506,
-  "artifactSHA256": "0757b04287ff52350e89f330c2d5c17eb2f176abdca7e9134dfb9a15d2c248f9",
-  "sourceCommit": "28741461f17438f09ea1a1dcce544620382d6655",
-  "sourceTree": "bf6ed2d7b85a0ac238004b3a94f1d6027a6da3e0",
-  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47101368562",
-  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47101368562/artifacts/15714654786",
+  "artifact": "ProductionCycle_Web_Verified_Windows_x64.zip",
+  "artifactSizeBytes": 5702294,
+  "artifactSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d",
+  "sourceCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
+  "sourceTree": "4bb28c40013fedcf7f883a6b1bf2ee29d4230648",
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47398480419",
+  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47398480419/artifacts/15874149204",
+  "previousDashboardBuild": {
+    "sourceCommit": "93cc6dd5cb2fcb1147b02c52d60aa824d732fe52",
+    "artifactSHA256": "152980d945675ee1359b37bdfd558bac9664f6ff122794b9c7dac7c6019936d7"
+  },
   "projectStore": "production-cycle.db",
   "employeeStore": "users.db",
   "registeredProfilesLimit": 100,
   "sharedSessionLimit": 15,
   "administratorLimit": 2,
-  "nodeUnitTestsPassed": 41,
-  "rustDefaultTestsPassed": 61,
-  "checksOnWindowsServer2022": {
-    "browserTransferLayoutAndLogin": {
-      "chrome": {
-        "version": "158.0.8127.89",
-        "catalogueViewportsCssPx": [
-          1600,
-          1366,
-          1024,
-          800,
-          390
-        ],
-        "loginViewportsCssPx": [
-          390,
-          1366
-        ]
-      },
-      "edge": {
-        "version": "158.0.4370.45",
-        "catalogueViewportsCssPx": [
-          1600,
-          1366,
-          1024,
-          800,
-          390
-        ],
-        "loginViewportsCssPx": [
-          390,
-          1366
-        ]
-      },
-      "firefox": {
-        "version": "160.0.1",
-        "catalogueViewportsCssPx": [
-          1600,
-          1366,
-          1024,
-          800,
-          390
-        ],
-        "loginViewportsCssPx": [
-          390,
-          1366
-        ]
-      },
-      "yandex": {
-        "version": "26.10.3.771",
-        "catalogueViewportsCssPx": [
-          1600,
-          1366,
-          1024,
-          800,
-          390
-        ],
-        "loginViewportsCssPx": [
-          390,
-          1366
-        ]
-      }
+  "workingInstallationUpgradeGuide": "browser-start.txt",
+  "nodeUnitTestsPassed": 78,
+  "rustDefaultTestsPassed": 62,
+  "rustDefaultTestsIgnored": 4,
+  "windowsServer2022BrowserChecks": {
+    "chrome": {
+      "sessionReturn": true,
+      "browser": "chrome",
+      "version": "158.0.8127.89",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": true,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": true
     },
-    "olderBrowserStartupAndLegacyTransfer": {
-      "chrome116": "116.0.5845.96",
-      "firefox140": "140.0"
+    "firefox": {
+      "sessionReturn": false,
+      "browser": "firefox",
+      "version": "161.0",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": false,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": false
+    },
+    "edge": {
+      "sessionReturn": false,
+      "browser": "edge",
+      "version": "158.0.4370.45",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": false,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": false
+    },
+    "yandex": {
+      "sessionReturn": false,
+      "browser": "yandex",
+      "version": "26.10.3.771",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": false,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": false
     }
   },
-  "workingInstallationUpgradeGuide": "browser-start.txt",
-  "verificationLimits": [
-    "Browsers used synthetic data. The original legacy database was checked separately on a private copy.",
-    "The Windows Server 2019 guest and Windows Server 2022 runners are test systems. Network policies and Windows configuration on the installation site may differ."
+  "chromeOnlyChecks": [
+    "liveReassignment",
+    "sessionReturn"
   ],
-  "testedWindowsServer2019Guest": {
+  "earlierBrowserStartup": {
+    "chrome116": {
+      "desktopTransfer": true,
+      "browser": "chrome116",
+      "version": "116.0.5845.96",
+      "create": true,
+      "reloads": 2,
+      "wrongPhraseRejected": false,
+      "automaticOpen": true,
+      "reopened": true,
+      "profilePreserved": true
+    },
+    "firefox140": {
+      "desktopTransfer": true,
+      "browser": "firefox140",
+      "version": "140.0",
+      "create": true,
+      "reloads": 2,
+      "wrongPhraseRejected": false,
+      "automaticOpen": true,
+      "reopened": true,
+      "profilePreserved": true
+    }
+  },
+  "windowsServer2019": {
     "windows": {
       "ProductName": "Windows Server 2019 Standard Evaluation",
       "EditionID": "ServerStandardEval",
@@ -107,6 +210,54 @@
       "profilePreserved": true
     },
     "servedVia": "HTTPS",
-    "workflowJob": 144241184044
-  }
+    "testedArchiveSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d"
+  },
+  "packagedFrontendChecks": {
+    "filesMatched": 75,
+    "linuxChromium": "158.0.8127.0",
+    "workspaceWidthsCssPx": [
+      390,
+      800,
+      1024,
+      1366
+    ],
+    "chartWidthsCssPx": [
+      390,
+      800,
+      1366
+    ],
+    "csvRowsExcludingHeader": 6,
+    "printedFixtureStages": 9,
+    "printedReports": {
+      "structure": {
+        "pages": 2,
+        "paperMM": [
+          297,
+          210
+        ]
+      },
+      "report": {
+        "pages": 2,
+        "paperMM": [
+          297,
+          210
+        ]
+      },
+      "gantt-a4": {
+        "pages": 1,
+        "paperMM": [
+          297,
+          210
+        ]
+      },
+      "gantt-a3": {
+        "pages": 1,
+        "paperMM": [
+          420,
+          297
+        ]
+      }
+    }
+  },
+  "scope": "Windows tests used synthetic data. PDF output was generated in Chromium. Physical printers, site network policy and the production installation were outside these checks."
 }
