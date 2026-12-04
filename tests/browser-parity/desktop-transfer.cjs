@@ -42,6 +42,17 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await fill(page,'#networkLoginPin','837492');
   await click(page,'#networkLoginBtn');
   await page.waitForSelector('#personalPinBtn',{visible:true});
+  const [fixtureProject]=await call(page,'production_list_projects');
+  const scratch=await call(page,'production_load_snapshot_by_id',{projectId:fixtureProject.projectId});
+  scratch.databaseId=null;
+  scratch.baseRevision=null;
+  scratch.project.name='Проверка истории удалённого проекта';
+  scratch.project.orderNo='7186';
+  const saved=await call(page,'audit_save_snapshot',{snapshot:scratch,userId:admin.id,pin:'837492',comment:'Проверка журнала',evidence:null});
+  await call(page,'audit_delete_project',{projectId:saved.projectId,revision:saved.baseRevision,pin:'837492'});
+  const journal=await call(page,'audit_list_events',{projectId:null});
+  assert.ok(journal.some(event=>event.projectId===saved.projectId && event.eventType==='project_deleted'));
+  assert.ok(!(await call(page,'production_list_projects')).some(project=>project.projectId===saved.projectId));
   const expected={displayName:reviewer.displayName,role:reviewer.role,active:reviewer.active,deleted:reviewer.deleted,keyFingerprint:reviewer.keyFingerprint};
   await page.waitForFunction(()=>document.querySelector('#sessionEnterprise').textContent==='Предприятие не назначено');
   await click(page,'#profilesBtn');
@@ -178,7 +189,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   assert.equal(await page.$(chart('overdueAge')),null);
   assert.ok(await page.$(chart('enterpriseMix')));
   if(name==='chrome')await require('./session-return.cjs').verifySessionReturn({page,url,reviewer,admin,fill,click});
-  const result={sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
+  const result={retainedDeletedProjectHistory:true,sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

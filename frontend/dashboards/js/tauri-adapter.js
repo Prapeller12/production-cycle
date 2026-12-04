@@ -7,7 +7,11 @@
       const before=await invoke('production_list_projects',{}),projects=[];
       if(!Array.isArray(before))throw Error('Команда списка проектов вернула неверный формат.');
       for(const summary of before){const snapshot=await invoke('production_load_snapshot_by_id',{projectId:summary.projectId});if(!snapshot)throw Error('Проект изменился во время чтения. Обновите панель.');projects.push({...snapshot,updatedAt:summary.updatedAt});}
-      const events=options.includeAudit===true?await invoke('audit_list_events',{projectId:null}):[];
+      const journal=options.includeAudit===true?await invoke('audit_list_events',{projectId:null}):[];
+      if(!Array.isArray(journal))throw Error('Команда журнала вернула неверный формат.');
+      // The signed journal retains deleted projects. The dashboard describes the current catalogue.
+      const projectIds=new Set(before.map(summary=>summary.projectId));
+      const events=journal.filter(event=>projectIds.has(event.projectId));
       const after=await invoke('production_list_projects',{});
       if(stamp(before)!==stamp(after))throw Error('Данные менялись во время обновления. Повторите обновление.');
       return {schemaVersion:1,source:{kind:'host',label:options.sourceLabel||'Производственный цикл · Tauri',asOf:root.PCDomain.today(),generatedAt:new Date().toISOString(),consistent:false,auditAvailable:options.includeAudit===true},projects,events};

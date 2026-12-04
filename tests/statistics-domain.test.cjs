@@ -76,3 +76,30 @@ test('chart groups partition overdue days and unrounded project progress',()=>{
   assert.deepEqual(result,{progress:[1,1,2,1],withoutStages:1,overdueAge:[2,2,2,2]});
   assert.deepEqual(D.chartDistributions({projects:[],overdue:[]}),{progress:[0,0,0,0],withoutStages:0,overdueAge:[0,0,0,0]});
 });
+
+test('live statistics keeps only events of listed projects, including after the last project is deleted',async()=>{
+ const context={PCDomain:D};
+ vm.createContext(context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/dashboards/js/tauri-adapter.js'),'utf8'),context);
+ const sample=fixture();
+ const project=sample.projects[0];
+ const event=(projectId,eventId,eventType)=>({projectId,eventId,eventType,createdAt:'2026-12-04T12:00:00Z',actorName:'Проверяющий',comment:'',changes:[]});
+ const journal=[event(72,'deleted','project_deleted'),event(72,'earlier','project_created'),event(project.projectId,'visible','project_changed')];
+ let catalogue=[project];
+ const read=context.createTauriDashboardProvider(async(command,args)=>{
+   if(command==='production_list_projects')return catalogue;
+   if(command==='production_load_snapshot_by_id')return catalogue.find(p=>p.projectId===args.projectId);
+   assert.equal(command,'audit_list_events');
+   assert.equal(args.projectId,null);
+   return journal;
+ },{includeAudit:true});
+ const model=D.analyse(D.normalize(await read()));
+ assert.equal(model.rows.length,project.stages.length);
+ assert.deepEqual(Array.from(model.events,e=>e.eventId),['visible']);
+ catalogue=[];
+ const empty=D.analyse(D.normalize(await read()));
+ assert.equal(empty.events.length,0);
+ assert.equal(empty.projects.length,0);
+ assert.equal(journal.length,3);
+ assert.throws(()=>D.normalize({...sample,events:journal}),/Событие ссылается на неизвестный проект/);
+});
