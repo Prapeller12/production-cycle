@@ -622,7 +622,7 @@ async function showStatistics(){
  await statisticsController.show();
 }
 window.addEventListener('afterprint',clearStatisticsPrint);
-function setWorkspace(view,focusTab=false){if(view!=='admin')userAdministration.close();activeView=view;document.querySelectorAll('.tab').forEach(tab=>{const selected=tab.dataset.view===view;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;if(selected&&focusTab)tab.focus()});['registry','deadlines','gantt','statistics','admin'].forEach(name=>{const panel=$(name+'View'),active=view===name;panel.classList.toggle('active',active);panel.setAttribute('aria-hidden',String(!active))});if(view==='gantt')renderGantt();if(view==='deadlines')showDeadlineControl();if(view==='statistics')void showStatistics();else clearStatisticsPrint();if(view!=='admin')resumeGuide()}
+function setWorkspace(view,focusTab=false){if(view!=='admin')userAdministration.close();activeView=view;document.querySelectorAll('.tab').forEach(tab=>{const selected=tab.dataset.view===view;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;if(selected&&focusTab)tab.focus()});['registry','deadlines','gantt','statistics','admin'].forEach(name=>{const panel=$(name+'View'),active=view===name;panel.classList.toggle('active',active);panel.setAttribute('aria-hidden',String(!active))});if(view==='gantt')renderGantt();if(view==='deadlines')showDeadlineControl();if(view==='statistics')void showStatistics();else clearStatisticsPrint();if(view==='registry')resumeGuide();else suspendGuide()}
 
 const onboardingSteps=[
  {title:'1. Заполните основной проект',html:'<p>Начните с карточки проекта: название, номер заказа, инициатор, исполнитель, предприятие и даты. Поля со звёздочкой обязательны.</p><div class="onboarding-example"><b>Пример</b><span>Заказ № 924 · «Изготовление привода» · срок до 30.11.2026</span></div>'},
@@ -636,7 +636,13 @@ function onboardingSeen(){try{return localStorage.getItem(networkSessionUserId?'
 function markOnboardingSeen(){try{localStorage.setItem(networkSessionUserId?'production-cycle-onboarding-user-'+networkSessionUserId:'production-cycle-onboarding-v1','done')}catch(_e){}}
 let onboardingClaimEpoch=null, pendingGuideEpoch=null;
 function guideCanOpen(){
- return activeView!=='admin' && !document.querySelector('.modal-backdrop.open');
+ return activeView==='registry' && !document.querySelector('.modal-backdrop.open');
+}
+function suspendGuide(){
+ const guide=$('onboardingModal');
+ if(!guide.classList.contains('open'))return;
+ guide.classList.remove('open');modalReturnFocus.delete('onboardingModal');
+ if(networkSessionActive)pendingGuideEpoch=networkEpoch;
 }
 function resumeGuide(){
  if((window.ProductionServer||window.ProductionDesktop)&&networkSessionActive)

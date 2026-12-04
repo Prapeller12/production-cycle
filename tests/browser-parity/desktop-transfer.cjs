@@ -155,6 +155,13 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
       const entry=await page.$(chart(id));
       const fits=await entry.evaluate(el=>[el,...el.querySelectorAll('.pc-ring,li b,li button')].every(n=>{const b=n.getBoundingClientRect();return b.width>0 && b.left>=-1 && b.right<=innerWidth+1}));
       assert.ok(fits,name+' chart overflow '+id+' '+width);
+      await entry.evaluate(el=>el.scrollIntoView({block:'center'}));
+      assert.equal(await page.$eval('#onboardingModal',el=>el.classList.contains('open')),false,'Registry guide covers '+id);
+      const unobstructed=await entry.evaluate(el=>{
+        const b=el.getBoundingClientRect(), y=Math.min(innerHeight-1,Math.max(0,b.top)+Math.min(32,b.height/2));
+        return el.contains(document.elementFromPoint(b.left+b.width/2,y));
+      });
+      assert.ok(unobstructed,'Chart is covered: '+id+' '+width);
       await entry.screenshot({path:path.join(proof,name+'-'+id+'-'+width+'.png')});
     }
   }
