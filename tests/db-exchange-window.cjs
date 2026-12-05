@@ -6,9 +6,9 @@ async function until(f,title,ms=150000){const end=Date.now()+ms;while(Date.now()
 async function port(){const server=net.createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const p=server.address().port;await new Promise(r=>server.close(r));return p}
 const [root,mode,work]=process.argv.slice(2),isShared=mode==='shared',pin='729418',pass='QAFileTransfer729418';
 const run=async()=>{
- const p=await port();const secret='AQPrivateStore'+Math.random().toString(36).slice(2);
+ const p=await port();const secret=process.env.PC_TEST_WINDOW_PHRASE || 'AQPrivateStore'+Math.random().toString(36).slice(2);
  const report=path.join(work,mode+'-startup.json');
- const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p+' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'}});
+ const child=spawn(path.join(root,'production-cycle.exe'),['--smoke-test','--external-ui-test',...(isShared||mode==='personal'?[]:['--offline-workstation'])],{cwd:os.tmpdir(),env:{...process.env,PRODUCTION_CYCLE_LAUNCH_STATUS:report,PRODUCTION_CYCLE_STARTUP_REPORT:report,PRODUCTION_CYCLE_SMOKE_BROWSER_ARGS:'--remote-debugging-port='+p+' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'}});
  const unlock=spawn('powershell.exe',['-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'unlock-test-window.ps1')],{env:{...process.env,PC_TEST_WINDOW_PHRASE:secret},stdio:'inherit'});
  const unlockExit=new Promise(r=>unlock.on('exit',r));
  let browser,page;
@@ -73,6 +73,7 @@ const run=async()=>{
       return reviewer.keyFingerprint;
     },pin);
     fs.writeFileSync(path.join(work,'reviewer-fingerprint.txt'),originalFingerprint);
+    if(mode==='personal')await require('./personal-window.cjs')(page,root,work,pin);
   }
   await page.reload();await page.waitForFunction(()=>window.ProductionDbExchange && document.querySelector('#importBtn') && !document.querySelector('#networkLoginModal')?.classList.contains('open'));
   // Dismiss the optional first-login guide if opened. Use the public menu event.

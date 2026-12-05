@@ -309,7 +309,7 @@ let backupListVersion=0;
 async function loadBackups(){
  const version=++backupListVersion,epoch=networkEpoch;
  try{
-   const [backups,schedule]=await Promise.all([B.listBackups(),window.ProductionServer?window.ProductionServer.invoke('backup_schedule_status'):null]);
+   const [backups,schedule]=await Promise.all([B.listBackups(),window.ProductionServer?window.ProductionServer.invoke('backup_schedule_status'):window.ProductionPersonal?window.__TAURI__.core.invoke('local_backup_schedule_status'):null]);
    if(version!==backupListVersion||epoch!==networkEpoch)return;
    if(schedule){
      $('backupPolicy').textContent='Каждые '+(schedule.intervalSeconds/60)+' минут сервер заменяет автоматическую копию всей базы. Ручная копия хранится отдельно до следующего ручного сохранения.';

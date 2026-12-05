@@ -20,8 +20,8 @@ while((Get-Date) -lt $until){
   if((Get-Process -Id $processNumber).ProcessName -ne 'production-cycle'){throw 'Unexpected unlock window owner'}
   $first=[VaultWindowTest]::GetDlgItem($window,1101)
   $second=[VaultWindowTest]::GetDlgItem($window,1102)
-  if($first -ne [IntPtr]::Zero -and $second -ne [IntPtr]::Zero){
-   foreach($field in @($first,$second)){$null=[VaultWindowTest]::SendMessage($field,12,[IntPtr]::Zero,$env:PC_TEST_WINDOW_PHRASE)}
+  if($first -ne [IntPtr]::Zero){
+   foreach($field in @($first,$second) | Where-Object {$_ -ne [IntPtr]::Zero}){$null=[VaultWindowTest]::SendMessage($field,12,[IntPtr]::Zero,$env:PC_TEST_WINDOW_PHRASE)}
    $button=[VaultWindowTest]::GetDlgItem($window,1)
    if(![VaultWindowTest]::PostMessage($button,245,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Could not press unlock button'}
    exit 0

@@ -222,7 +222,7 @@ fn ensure_supported_schema(conn:&Connection)->Result<()> {
 }
 pub(crate) fn initialize_schema(conn:&Connection)->Result<()> {
     ensure_supported_schema(conn)?;
-    #[cfg(feature="server")]
+    #[cfg(any(feature="server",feature="personal-workstation"))]
     if crate::split_store::attached(conn)? {return Ok(());}
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     conn.execute_batch(MIGRATION)?;

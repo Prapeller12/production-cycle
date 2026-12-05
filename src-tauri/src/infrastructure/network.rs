@@ -628,7 +628,7 @@ pub fn maybe_relaunch_network_client()->Result<bool,String>{
     let root=direct.canonicalize().map_err(|e|L::io_error("Нет доступа к папке запуска",direct,e))?;
     super::startup::detail("Исходная папка программы",&root.display().to_string());
     super::startup::update("Проверка способа запуска и общей папки…");
-    if env::args().any(|a|a=="--offline-workstation"){
+    if cfg!(feature="personal-workstation") || env::args().any(|a|a=="--offline-workstation"){
         if !is_local_disk(&root){return Err("Распакуйте автономное рабочее место на локальный диск компьютера.".into())}
         if root.join("shared/database/production-cycle.db").is_file(){return Err("Это каталог действующей общей базы. Автономный режим запускается из отдельной распаковки ZIP.".into())}
         return Ok(false)

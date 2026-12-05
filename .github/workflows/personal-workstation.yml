@@ -1,0 +1,72 @@
+name: Personal Windows desktop release
+on:
+  push:
+    branches: [desktop/personal-workstation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: personal-native-2022-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            personal-native-2022-
+            db-exchange-windows-2022-
+            local-rust-windows-2022-
+      - name: Test and compile native application
+        shell: pwsh
+        run: |
+          npm test
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cargo test --locked --release --features custom-protocol,personal-workstation --manifest-path src-tauri/Cargo.toml
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cargo build --locked --release --features custom-protocol,personal-workstation --manifest-path src-tauri/Cargo.toml
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Assemble portable ZIP
+        shell: pwsh
+        run: |
+          ./scripts/fetch-runtime.ps1 -Destination "$env:RUNNER_TEMP/fixed"
+          $runtime=(Get-Content "$env:RUNNER_TEMP/fixed/runtime-path.txt" -Raw).Trim()
+          ./scripts/package-personal.ps1 -Runtime $runtime -Output "$env:RUNNER_TEMP/package"
+      - name: Exercise the extracted desktop program
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $root=Join-Path $env:RUNNER_TEMP 'Личное рабочее место'
+          $qa=Join-Path $env:RUNNER_TEMP 'personal-proof'
+          New-Item -ItemType Directory $qa | Out-Null
+          [IO.Compression.ZipFile]::ExtractToDirectory("$env:RUNNER_TEMP/package/ProductionCycle_Personal_Windows_x64.zip",$root)
+          $env:PC_TEST_WINDOW_PHRASE="Test-only-" + [guid]::NewGuid().ToString()
+          node tests/db-exchange-window.cjs $root personal $qa
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          ./tests/personal-restart.ps1 -Root $root
+          Move-Item "$root/data" "$qa/first-data"
+          node tests/db-exchange-window.cjs $root seed $qa
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          foreach($name in 'production-cycle.db','users.db'){
+            $bytes=[IO.File]::ReadAllBytes((Join-Path "$root/data" $name))
+            if($bytes.Length -lt 512 -or [Text.Encoding]::ASCII.GetString($bytes,0,15) -eq 'SQLite format 3'){throw "Invalid encrypted $name"}
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductionCycle-Personal-Windows-x64
+          path: ${{ runner.temp }}/package/ProductionCycle_Personal_Windows_x64.zip
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: personal-desktop-checks
+          path: |
+            ${{ runner.temp }}/personal-proof/*.json
+            ${{ runner.temp }}/personal-proof/*.png

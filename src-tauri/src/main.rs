@@ -2,6 +2,12 @@
 mod commands;
 mod audit;
 mod backup;
+#[cfg(feature="personal-workstation")]
+#[path="../../server/src/split_store.rs"]
+mod split_store;
+#[cfg(feature="personal-workstation")]
+#[path="../../server/src/backup_schedule.rs"]
+mod backup_schedule;
 mod vault;
 #[cfg(windows)]
 mod key_dialog;
@@ -52,6 +58,10 @@ fn main(){
         default_panic_hook(error);
     }));
     infrastructure::startup::start();
+    #[cfg(feature="personal-workstation")]
+    if std::env::var_os("PRODUCTION_CYCLE_NETWORK_CLIENT").is_some() || std::env::var_os("PRODUCTION_CYCLE_SHARED_ROOT").is_some() {
+        startup_failure("Откройте личную копию напрямую из папки на локальном диске.");
+    }
     match infrastructure::network::maybe_relaunch_network_client(){Ok(true)=>return,Ok(false)=>{},Err(_) if infrastructure::startup::cancelled()=>return,Err(e)=>startup_failure(&e)}
     infrastructure::startup::window_host();
     infrastructure::startup::update("Подготовка локального WebView2…");
@@ -59,11 +69,24 @@ fn main(){
     infrastructure::startup::update("Подготовка подключения к базе…");
     let network=match NetworkRuntime::from_environment(paths.data.clone(),paths.recovery.clone()){Ok(value)=>value,Err(e)=>startup_failure(&e)};
     let local_db=paths.data.join("production-cycle.db");
+    #[cfg(feature="personal-workstation")]
+    let _workstation_lock = {
+        use fs2::FileExt;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+            .open(paths.data.join("workstation.lock")).unwrap_or_else(|e| startup_failure(&e.to_string()));
+        if let Err(e) = file.try_lock_exclusive() {
+            startup_failure(&format!("Не удалось открыть рабочую папку. Если программа уже открыта, вернитесь в её окно.\n{e}"));
+        }
+        file
+    };
     let setup=match network.needs_key_setup(&local_db){Ok(value)=>value,Err(e)=>startup_failure(&e)};
     infrastructure::startup::update("Ожидание парольной фразы хранилища");
     if let Err(e)=vault::unlock(setup){startup_failure(&e)}
     infrastructure::startup::update("Проверка ключа и целостности базы…");
     if let Err(e)=network.prepare_local_database(&local_db){startup_failure(&e)}
+    #[cfg(feature="personal-workstation")]
+    let db=split_store::open(&local_db).unwrap_or_else(|e|startup_failure(&e));
+    #[cfg(not(feature="personal-workstation"))]
     let db=match ProductionDb::open_with_backup_dir(&local_db,network.shared_backups()){Ok(db)=>db,Err(e)=>startup_failure(&e.to_string())};
     if let Err(e)=network.ensure_shared_database(&db){startup_failure(&e)}
     if infrastructure::startup::cancelled(){return}
@@ -100,14 +123,22 @@ fn main(){
             backup::backup_list,backup::backup_create,backup::backup_restore,
             infrastructure::network::network_status,infrastructure::network::network_login,infrastructure::network::network_logout,
             infrastructure::network::network_save_draft,infrastructure::network::network_finish_eviction,
-            local_desktop::local_status,local_desktop::local_change_personal_pin,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
+            local_desktop::local_backup_schedule_status,local_desktop::local_status,local_desktop::local_change_personal_pin,local_desktop::local_login,local_desktop::local_logout,local_desktop::local_finish_eviction,local_desktop::local_save_draft,
             db_exchange::exchange_bootstrap_preview,db_exchange::exchange_bootstrap_commit,db_exchange::exchange_export,db_exchange::exchange_preview,db_exchange::exchange_commit,db_exchange::exchange_notes,db_exchange::exchange_add_note,db_exchange::exchange_reviews,db_exchange::exchange_resolve,local_desktop::ui_claim_onboarding,local_desktop::save_excel_template,
             local_desktop::statistics_preferences_load,local_desktop::statistics_preferences_save,
             local_desktop::statistics_preferences_save_draft,local_desktop::statistics_preferences_clear_draft
         ])
         .setup(move |app|{
+            #[cfg(feature="personal-workstation")]
+            {
+                let handle=app.handle().clone();
+                let timer=backup_schedule::BackupSchedule::with_writer(move ||
+                    handle.state::<ProductionDb>().create_backup("auto-save").map(|_| ())
+                ).map_err(std::io::Error::other)?;
+                app.manage(timer);
+            }
             let paths=app.state::<Paths>();
-            let initialization=format!("window.ProductionDesktop={};window.ProductionShared={};{}",cfg!(feature="local-desktop"),network_enabled,infrastructure::startup::FRONTEND_GUARD);
+            let initialization=format!("window.ProductionDesktop={};window.ProductionShared={};window.ProductionPersonal={};{}",cfg!(feature="local-desktop"),network_enabled,cfg!(feature="personal-workstation"),infrastructure::startup::FRONTEND_GUARD);
             WebviewWindowBuilder::new(app,"main",WebviewUrl::CustomProtocol("production://localhost/index.html".parse()?))
                 // The native file-drop handler replaces WebView2 HTML5 drag/drop on Windows.
                 .disable_drag_drop_handler()

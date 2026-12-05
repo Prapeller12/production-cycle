@@ -11,13 +11,17 @@ pub(crate) struct BackupSchedule {
 
 impl BackupSchedule {
     pub(crate) fn start(db: Arc<ProductionDb>) -> Result<Self, String> {
+        Self::with_writer(move || db.create_backup("auto-save").map(|_| ()))
+    }
+
+    pub(crate) fn with_writer(write: impl Fn() -> Result<(), String> + Send + 'static) -> Result<Self, String> {
         let (stop, receiver) = mpsc::channel();
         let last_error = Arc::new(Mutex::new(None));
         let errors = Arc::clone(&last_error);
         let worker = thread::Builder::new().name("database-backup".into()).spawn(move || {
             let mut due = Instant::now() + INTERVAL;
             while let Err(mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                let result = db.create_backup("auto-save");
+                let result = write();
                 if let Ok(mut previous) = errors.lock() { *previous = result.err(); }
                 due += INTERVAL;
                 if due <= Instant::now() { due = Instant::now() + INTERVAL; }

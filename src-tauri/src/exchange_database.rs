@@ -76,7 +76,7 @@ struct Table {
 
 fn columns(c: &Connection, table: &str) -> R<Vec<String>> {
     let mut schema = "main";
-    #[cfg(feature="server")]
+    #[cfg(any(feature="server",feature="personal-workstation"))]
     if matches!(table, "audit_user" | "audit_user_change") && crate::split_store::attached(c).map_err(err)? {
         schema = "profiles";
     }
@@ -126,7 +126,7 @@ impl Table {
             names(&order)
         };
         let mut sql = format!("SELECT {} FROM {name} ORDER BY {order}", names(&columns));
-        #[cfg(feature="server")]
+        #[cfg(any(feature="server",feature="personal-workstation"))]
         if name == "sqlite_sequence" && crate::split_store::attached(c).map_err(err)? {
             sql = "SELECT name,seq FROM main.sqlite_sequence UNION ALL SELECT name,seq FROM profiles.sqlite_sequence ORDER BY name".into();
         }
@@ -166,7 +166,7 @@ impl Table {
         self.insert_rows(c)
     }
     fn insert_rows(&self, c: &Connection) -> R<()> {
-        #[cfg(feature="server")]
+        #[cfg(any(feature="server",feature="personal-workstation"))]
         if self.name == "sqlite_sequence" && crate::split_store::attached(c).map_err(err)? {
             c.execute("DELETE FROM profiles.sqlite_sequence", []).map_err(err)?;
             for row in &self.rows {
@@ -203,7 +203,7 @@ impl Image {
         }
         Ok(Self { tables, desktop_preferences: None })
     }
-    #[cfg(feature="server")]
+    #[cfg(any(feature="server",feature="personal-workstation"))]
     pub fn read_backup(c:&Connection) -> R<Self> {
         let mut image=Self::read(c)?;
         let has_prefs:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='browser_user_preferences')", [], |r|r.get(0)).map_err(err)?;
@@ -308,7 +308,7 @@ impl Image {
         }
         Ok(())
     }
-    #[cfg(feature="server")]
+    #[cfg(any(feature="server",feature="personal-workstation"))]
     pub fn replace_live(&self, c: &mut Connection) -> R<()> {
         let tx = c.transaction().map_err(err)?;
         tx.execute_batch("PRAGMA defer_foreign_keys=ON; DROP TABLE IF EXISTS main.browser_user_preferences;").map_err(err)?;

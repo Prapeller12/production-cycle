@@ -31,4 +31,5 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage
 [features]
 server = []
 local-desktop = []
+personal-workstation = ["local-desktop"]
 custom-protocol = ["tauri/custom-protocol"]

@@ -49,8 +49,31 @@ pub fn local_change_personal_pin(current_pin:String,new_pin:String,db:State<'_,P
 }
 
 #[tauri::command]
-pub fn local_status(session: State<'_, LocalSession>, network:State<'_,NetworkRuntime>) -> Result<Value, String> {
-    if !network.enabled(){return session.status();}
+pub fn local_backup_schedule_status(app:tauri::AppHandle,session:State<'_,LocalSession>) -> Result<Value,String> {
+    if session.user()?.role!="admin" {return Err("Требуется профиль администратора.".into());}
+    #[cfg(feature="personal-workstation")]
+    {
+        use tauri::Manager;
+        let timer=app.state::<crate::backup_schedule::BackupSchedule>();
+        return Ok(json!({"intervalSeconds":crate::backup_schedule::INTERVAL.as_secs(),"lastError":timer.last_error()}));
+    }
+    #[cfg(not(feature="personal-workstation"))]
+    {let _=app;Ok(Value::Null)}
+}
+
+#[tauri::command]
+pub fn local_status(db:State<'_,ProductionDb>,session: State<'_, LocalSession>, network:State<'_,NetworkRuntime>) -> Result<Value, String> {
+    if !network.enabled(){
+        let mut status=session.status()?;
+        if let Some(id)=status["userId"].as_i64() {
+            if let Some(user)=db.list_audit_users()?.into_iter().find(|u|u.id==id && u.active && !u.deleted) {
+                status["enterprise"]=json!(user.enterprise);
+                status["displayName"]=json!(user.display_name);
+                if user.role=="admin" && status["role"]=="admin" {status["onlineUserIds"]=json!([id]);}
+            }
+        }
+        return Ok(status);
+    }
     let mut value=serde_json::to_value(network.status()?).map_err(|e|e.to_string())?;
     value["mode"]=json!("shared-folder");
     value["userId"]=if value["active"]==true{json!(session.0.lock().map_err(|_|"Сеанс занят")?.as_ref().map(|user|user.id))}else{Value::Null};
