@@ -1,0 +1,38 @@
+{
+  "application": "Производственный цикл",
+  "edition": "Personal Windows x64 / Tauri",
+  "sourceCommit": "7ffddd7dd9cc92d37fb7fede1f9121b4bf9ea097",
+  "browserBaseCommit": "a3ce3e25e6e977d5fdcb1e0a6b2d7d37edf9bfd8",
+  "file": "ProductionCycle_Personal_Windows_x64.zip",
+  "sizeBytes": 391127873,
+  "sha256": "1b66749cde84bad1a3d3e00dac3e3a14b41b5f276d0421d79acad2ef2daefa82",
+  "runtime": "152.0.4191.62",
+  "runtimeIncluded": true,
+  "entryPoint": "production-cycle.exe",
+  "registeredProfilesLimit": 100,
+  "simultaneousLocalProfiles": 1,
+  "projectFile": "data/production-cycle.db",
+  "userFile": "data/users.db",
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47557240510",
+  "downloadArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47557240510/artifacts/15948633364",
+  "verification": {
+    "platform": "Windows Server 2022 x64 GitHub-hosted runner",
+    "JavaScriptTestsPassed": 79,
+    "nativeTestsPassed": 99,
+    "nativeTestsIgnored": 4,
+    "defaultLaunchUnlockAndClose": true,
+    "productionProcessListeningPorts": 0,
+    "verifiedPackedFrontendFiles": 73,
+    "checksInNativeWindow": {
+      "nativeWindow": true,
+      "splitEncryptedStores": true,
+      "adminPresence": true,
+      "enterprise": true,
+      "deletedFilter": true,
+      "threeCharts": true,
+      "backupInterval": 600
+    },
+    "fullPcdbRestoredInFreshCopy": true,
+    "originalReviewerSignedAfterRestore": true
+  }
+}
