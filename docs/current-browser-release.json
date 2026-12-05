@@ -1,63 +1,39 @@
 {
   "application": "ProductionCycle",
   "architecture": "browser-server-windows-x64",
-  "artifact": "ProductionCycle_Web_Statistics_Fix_Windows_x64.zip",
-  "artifactSizeBytes": 5702504,
-  "artifactSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b",
-  "sourceCommit": "ecac2f5d386aa47d15e62d10623343183788cd43",
-  "sourceTree": "828f16ad805b6bd5e4f044adc2bd9d86fe4508ba",
-  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47403803186",
-  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47403803186/artifacts/15877574028",
-  "previousDashboardBuild": {
-    "sourceCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
-    "artifactSHA256": "2ce0223fa1a859367db5d6f282d0aa895c317921e343efba323c817b4e88ff3d"
-  },
   "projectStore": "production-cycle.db",
   "employeeStore": "users.db",
   "registeredProfilesLimit": 100,
   "sharedSessionLimit": 15,
   "administratorLimit": 2,
   "workingInstallationUpgradeGuide": "browser-start.txt",
+  "artifact": "ProductionCycle_Web_Admin_Presence_Windows_x64.zip",
+  "artifactSizeBytes": 5703954,
+  "artifactSHA256": "d08142495166cff3dc3a7e5653f3dff8f6d7bc37df1b9e444bfb55e3f2655896",
+  "sourceCommit": "a3ce3e25e6e977d5fdcb1e0a6b2d7d37edf9bfd8",
+  "sourceTree": "17c9e690d8ef9880aa387202eafe8f0db55baa42",
+  "previousBrowserRelease": {
+    "sourceCommit": "ecac2f5d386aa47d15e62d10623343183788cd43",
+    "artifactSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b"
+  },
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47528246000",
+  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47528246000/artifacts/15936890569",
+  "adminUserDirectory": {
+    "presenceSource": "server-side unexpired sessions validated against active profile ID, role and public-key fingerprint",
+    "onlineHighlight": "admin only",
+    "normalStatusPollSeconds": 2,
+    "defaultSessionExpirySeconds": 120,
+    "deletedHiddenByDefault": true,
+    "blockedProfilesVisible": true,
+    "databaseMigrationRequiredForThisChange": false
+  },
   "nodeUnitTestsPassed": 79,
-  "rustDefaultTestsPassed": 62,
+  "rustDefaultTestsPassed": 63,
   "rustDefaultTestsIgnored": 4,
   "windowsServer2022BrowserChecks": {
-    "chrome": {
-      "retainedDeletedProjectHistory": true,
-      "sessionReturn": true,
-      "browser": "chrome",
-      "version": "158.0.8127.89",
-      "widths": [
-        1600,
-        1366,
-        1024,
-        800,
-        390
-      ],
-      "profiles": 2,
-      "stages": [
-        51,
-        34,
-        15
-      ],
-      "dashboardCharts": 3,
-      "chartWidths": [
-        390,
-        1366
-      ],
-      "chartPreferencesSaved": true,
-      "employeeEnterprise": true,
-      "liveReassignment": true,
-      "signed": true,
-      "enterpriseFilter": true,
-      "encryptedProfiles": true,
-      "loginWidths": [
-        390,
-        1366
-      ],
-      "legacyTransition": true
-    },
     "edge": {
+      "adminDirectory": true,
+      "liveOnlineTransitions": false,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "edge",
@@ -92,7 +68,46 @@
       ],
       "legacyTransition": false
     },
+    "chrome": {
+      "adminDirectory": true,
+      "liveOnlineTransitions": true,
+      "retainedDeletedProjectHistory": true,
+      "sessionReturn": true,
+      "browser": "chrome",
+      "version": "158.0.8127.89",
+      "widths": [
+        1600,
+        1366,
+        1024,
+        800,
+        390
+      ],
+      "profiles": 2,
+      "stages": [
+        51,
+        34,
+        15
+      ],
+      "dashboardCharts": 3,
+      "chartWidths": [
+        390,
+        1366
+      ],
+      "chartPreferencesSaved": true,
+      "employeeEnterprise": true,
+      "liveReassignment": true,
+      "signed": true,
+      "enterpriseFilter": true,
+      "encryptedProfiles": true,
+      "loginWidths": [
+        390,
+        1366
+      ],
+      "legacyTransition": true
+    },
     "firefox": {
+      "adminDirectory": true,
+      "liveOnlineTransitions": false,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "firefox",
@@ -128,6 +143,8 @@
       "legacyTransition": false
     },
     "yandex": {
+      "adminDirectory": true,
+      "liveOnlineTransitions": false,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "yandex",
@@ -163,10 +180,6 @@
       "legacyTransition": false
     }
   },
-  "chromeOnlyChecks": [
-    "liveReassignment",
-    "sessionReturn"
-  ],
   "earlierBrowserStartup": {
     "chrome116": {
       "desktopTransfer": true,
@@ -191,7 +204,14 @@
       "profilePreserved": true
     }
   },
+  "packagedFrontendChecks": {
+    "packagedSourceFilesCompared": 75,
+    "archiveFilesVerified": 88,
+    "textLineEndingsNormalizedForComparison": true
+  },
   "windowsServer2019": {
+    "status": "passed",
+    "checks": [],
     "windows": {
       "ProductName": "Windows Server 2019 Standard Evaluation",
       "EditionID": "ServerStandardEval",
@@ -201,6 +221,11 @@
       "productType": 3,
       "architecture": "AMD64",
       "powershell": "5.1.17763.2931"
+    },
+    "sha256": {
+      "release.zip": "d08142495166cff3dc3a7e5653f3dff8f6d7bc37df1b9e444bfb55e3f2655896",
+      "START-SERVER.cmd": "3b9f0b6d4792b94ae2fd34499527e50a281d8eba07c36a614552eaf1c464eefc",
+      "Start-ProductionCycle.ps1": "094ead84fa37bd377ebc28d772d6bc29897cfcfc5a26f433ba879dabf0de4c80"
     },
     "browser": {
       "desktopTransfer": true,
@@ -213,66 +238,7 @@
       "reopened": true,
       "profilePreserved": true
     },
-    "servedVia": "HTTPS",
-    "testedArchiveSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b"
+    "timeUtc": "2026-12-05T14:20:47.764603+00:00"
   },
-  "packagedFrontendChecks": {
-    "filesMatched": 75,
-    "statisticsHistoryRegression": {
-      "before": "An event refers to an unknown project",
-      "after": "Current project events displayed; deleted project events excluded; empty catalogue renders.",
-      "data": "1 current test project, 43 stages, 1 current and 2 archived events",
-      "windowWidthsCssPx": [
-        1920,
-        1366,
-        390
-      ]
-    },
-    "chartWidthsCssPx": [
-      390,
-      800,
-      1366
-    ],
-    "printedReports": {
-      "structure": {
-        "pages": 2,
-        "paperMM": [
-          297,
-          210
-        ]
-      },
-      "report": {
-        "pages": 2,
-        "paperMM": [
-          297,
-          210
-        ]
-      },
-      "gantt-a4": {
-        "pages": 1,
-        "paperMM": [
-          297,
-          210
-        ]
-      },
-      "gantt-a3": {
-        "pages": 1,
-        "paperMM": [
-          420,
-          297
-        ]
-      }
-    }
-  },
-  "inPlaceFrontendUpdate": {
-    "artifact": "ProductionCycle_Statistics_Update.zip",
-    "sha256": "2d39c4eb6a3bdc3cfde707b1121ad07472c534e202c3cb9f6021bb849b91ca09",
-    "files": [
-      "frontend/browser-app.js",
-      "frontend/dashboards/js/tauri-adapter.js"
-    ],
-    "testedBaseCommit": "6d86a1d6e2a2dd0190ef79115b8c807eddcefb05",
-    "requiresDatabaseMigration": false
-  },
-  "scope": "Tests used synthetic data. Production site and production database were outside the test environment."
+  "scope": "Synthetic acceptance data. The private production installation and its data were outside the test environment."
 }
