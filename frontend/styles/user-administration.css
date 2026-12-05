@@ -32,3 +32,9 @@
   max-width:100%;min-width:0;overflow-wrap:anywhere;
   font-size:13px;font-weight:600;line-height:1.35;
 }
+
+.admin-directory-controls{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.admin-directory-controls[hidden],.admin-directory-controls button[hidden],.audit-online-badge[hidden]{display:none}
+.audit-user.audit-user-online{background:#eaf7ef;border-radius:6px;box-shadow:inset 3px 0 #237348;padding-inline:10px}
+.audit-user .audit-online-badge{justify-self:start;color:#13542d;font-weight:700}
+.audit-online-badge::before{content:"";display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;background:#227440}

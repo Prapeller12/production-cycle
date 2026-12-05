@@ -79,7 +79,7 @@
   mount.addEventListener('submit',e=>{e.preventDefault();if(mode==='edit')void save();else if(mode==='delete')void confirmRemove();else void load(0);});
   mount.addEventListener('input',e=>{if(mode==='statistics'&&!busy&&['from','to'].includes(e.target.dataset.userField)){result=null;offset=0;mount.querySelector('[data-user-statistics-result]').replaceChildren();message('Период изменён. Нажмите «Показать статистику».','info');}});
   mount.addEventListener('click',e=>{const button=e.target.closest('[data-user-action]');if(!button||button.disabled)return;const name=button.dataset.userAction;if(name==='close')close();if(name==='delete'&&target)remove(target);if(name==='all-time'){field('from').value='';field('to').value='';void load(0);}if(name==='previous')void load(Math.max(0,offset-50));if(name==='next')void load(offset+50);});
-  return Object.freeze({edit,statistics,close});
+  return Object.freeze({edit,statistics,close,closeDeleted(){if(target?.deleted)close();}});
  }
  window.ProductionUserAdministration=Object.freeze({create});
 })();

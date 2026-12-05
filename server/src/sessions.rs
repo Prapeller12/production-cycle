@@ -34,6 +34,18 @@ impl Sessions {
                 "role":s.user.as_ref().map(|u|u.role.clone()),"sessionId":null})
         } else { json!({"enabled":true,"active":false,"occupied":count,"maximum":self.maximum,"evictionRequested":false}) }
     }
+    // Called after status() prunes expired sessions. Reading another user's entry
+    // must never refresh that user's timeout.
+    pub fn online_user_ids(&self, profiles: &[AuditUserSummary]) -> Vec<i64> {
+        profiles.iter().filter(|profile| {
+            profile.active && !profile.deleted && self.entries.values().any(|session| {
+                session.user.as_ref().is_some_and(|user| {
+                    user.id == profile.id && user.key_fingerprint == profile.key_fingerprint && user.role == profile.role
+                })
+            })
+        }).map(|profile| profile.id).collect()
+    }
+
     pub fn login(&mut self, old: &str, user: Option<AuditUserSummary>) -> Result<(Value, Option<String>), String> {
         self.expire(Instant::now());
         if let Some(s) = self.entries.get(old) {
@@ -71,6 +83,31 @@ impl Sessions {
 #[cfg(test)] mod tests {
     use super::*;
     fn user(id:i64, role:&str)->AuditUserSummary { AuditUserSummary {enterprise: String::new(), id, display_name:format!("U{id}"),role:role.into(),key_fingerprint:"test".into(),active:true,deleted:false,created_at:String::new()} }
+    #[test]
+    fn presence_tracks_valid_profiles_until_the_last_session_ends() {
+        let mut sessions = Sessions::new(8, Duration::from_secs(30));
+        let profile = user(7, "reviewer");
+        let peers = vec![profile.clone(), user(8, "project_manager")];
+        let login = |sessions: &mut Sessions, profile| sessions.login("", profile).unwrap().1.unwrap();
+        let first = login(&mut sessions, Some(profile.clone()));
+        let last = login(&mut sessions, Some(profile.clone()));
+        login(&mut sessions, None);
+        assert_eq!(sessions.online_user_ids(&peers), vec![7]);
+        sessions.logout(&first);
+        assert_eq!(sessions.online_user_ids(&peers), vec![7]);
+        for changed in [
+            AuditUserSummary { active: false, ..profile.clone() },
+            AuditUserSummary { deleted: true, ..profile.clone() },
+            AuditUserSummary { role: "admin".into(), ..profile.clone() },
+            AuditUserSummary { key_fingerprint: "new".into(), ..profile.clone() },
+        ] {
+            assert!(sessions.online_user_ids(&[changed]).is_empty());
+        }
+        sessions.entries.get_mut(&last).unwrap().seen = Instant::now() - Duration::from_secs(31);
+        sessions.status("another client");
+        assert!(sessions.online_user_ids(&peers).is_empty());
+    }
+
     #[test] fn admission_eviction_expiry_and_identity_are_server_owned() {
         let mut s = Sessions::new(3,Duration::from_secs(30));
         let (_,a)=s.login("",Some(user(1,"reviewer"))).unwrap();let a=a.unwrap();

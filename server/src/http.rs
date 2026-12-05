@@ -52,6 +52,9 @@ impl App {
                     match self.sessions.user(token)? {
                         Some(old)=>{
                             if let Some(user)=users.iter().find(|u|u.id==old.id && u.active && u.key_fingerprint==old.key_fingerprint && u.role==old.role){
+                                if user.role == "admin" {
+                                    status["onlineUserIds"] = json!(self.sessions.online_user_ids(&users));
+                                }
                                 status["enterprise"]=json!(user.enterprise);
                                 status["displayName"]=json!(user.display_name);
                             }else{self.sessions.logout(token);status=self.sessions.status(token);}

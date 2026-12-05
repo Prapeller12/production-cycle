@@ -63,6 +63,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await click(page,'[data-user-action="save"]');
   await page.waitForFunction(()=>document.querySelector('[data-user-message].ok'));
   assert.equal((await call(page,'audit_list_users')).find(u=>u.id===reviewer.id).enterprise,'Тестовое предприятие');
+  await require('./admin-directory.cjs').verifyAdminDirectory({page,name,url,admin,reviewer,call,click,proof});
   const backup=await call(page,'backup_create',{adminUserId:admin.id,adminPin:'837492'});
   assert.ok(backup.valid);
   assert.ok(fs.statSync(path.join(root,'server-data/users.db')).size>0);
@@ -189,7 +190,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   assert.equal(await page.$(chart('overdueAge')),null);
   assert.ok(await page.$(chart('enterpriseMix')));
   if(name==='chrome')await require('./session-return.cjs').verifySessionReturn({page,url,reviewer,admin,fill,click});
-  const result={retainedDeletedProjectHistory:true,sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
+  const result={adminDirectory:true,liveOnlineTransitions:name==='chrome',retainedDeletedProjectHistory:true,sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

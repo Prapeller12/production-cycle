@@ -8,12 +8,25 @@ let state=emptyProject();
 let interruptedWorkspace=null;
 let editStageUid=null, previewKind='out', exportCache=null,completionFilter='active',activeView='registry',ganttScale='quarter',hideDependentStages=false,structureCollapsed=true,importFile=null,importCandidate=null,importReadVersion=0,dictionaryEntries=[],deadlineControlItems=[],auditUsers=[],pendingSignatureAction=null,persistedStatuses=new Map(),adminSession=null,onboardingStep=0;
 let networkMode=false,networkSessionActive=false,networkSessionUserId=null,networkSessionRole=null,networkTimer=null,networkDraftTimer=null,lastNetworkDraftFingerprint='',networkEvictionStarted=false,networkTransition=false,networkPollPending=null,networkDraftPending=null,networkEpoch=0;
+let showDeletedUsers=false, onlineUserIds=new Set();
 const modalReturnFocus=new Map();
 let statisticsController=null;
 
 const $=id=>document.getElementById(id);
 const userAdministration=window.ProductionUserAdministration.create({container:$('adminUserManagement'),backend:B,getAdmin:()=>adminSession,getEpoch:()=>networkEpoch,onSaved:async user=>{if(adminSession?.id===user.id){adminSession={...user};$('adminSessionLabel').textContent='Администратор: '+user.displayName;}await refreshAuditUsers();}});
-$('auditUsers').addEventListener('click',async event=>{if(!adminSession)return;const refresh=event.target.closest('[data-admin-users-refresh]');if(refresh){refresh.disabled=true;userAdministration.close();try{await refreshAuditUsers();}catch(error){message('err','Не удалось обновить пользователей: '+error);refresh.disabled=false;}return;}const button=event.target.closest('[data-admin-user-edit],[data-admin-user-statistics]');if(!button)return;const edit=button.dataset.adminUserEdit,user=auditUsers.find(item=>item.id===Number(edit||button.dataset.adminUserStatistics));if(user){if(edit)userAdministration.edit(user);else userAdministration.statistics(user);}});
+$('auditUsers').addEventListener('click',async event=>{if(!adminSession)return;const button=event.target.closest('[data-admin-user-edit],[data-admin-user-statistics]');if(!button)return;const edit=button.dataset.adminUserEdit,user=auditUsers.find(item=>item.id===Number(edit||button.dataset.adminUserStatistics));if(user){if(edit)userAdministration.edit(user);else userAdministration.statistics(user);}});
+$('refreshAuditDirectory').addEventListener('click',async event=>{
+ const button=event.currentTarget;
+ button.disabled=true;
+ try{await refreshAuditUsers();}catch(error){message('err','Не удалось обновить пользователей: '+error);}
+ finally{button.disabled=false;}
+});
+$('toggleDeletedUsers').addEventListener('click',()=>{
+ if(!adminSession)return;
+ showDeletedUsers=!showDeletedUsers;
+ if(!showDeletedUsers)userAdministration.closeDeleted();
+ renderAuditUserList();
+});
 const els={projectName:$('projectName'),orderNo:$('orderNo'),initiator:$('initiator'),executor:$('executor'),projectAddressees:$('projectAddressees'),projectStart:$('projectStart'),projectDeadline:$('projectDeadline')};
 
 function clean(v){return String(v??'').trim()}
@@ -223,8 +236,38 @@ function updateAuditProfileMode(){
  $('createUserSummary').textContent=bootstrap?'Создать администратора':'Добавить пользователя';$('createUserTitle').textContent=bootstrap?'Профиль администратора':'Новый пользователь';$('createUserHint').textContent=bootstrap?'Запомните PIN: он потребуется для входа и подписи.':'Выберите роль и создайте персональный PIN для сотрудника.';$('createAuditUserBtn').innerHTML=icon('key')+(bootstrap?'Создать администратора':'Создать профиль и ключ');$('createUserActionHint').textContent=bootstrap?'Второго администратора можно добавить позже.':'Создание подтверждает вошедший администратор своим PIN.';
  if(ownAdmin){$('authorizingUser').value=String(adminSession.id);$('authorizingUser').disabled=true;}
 }
+function paintAuditPresence(row){
+ const online=onlineUserIds.has(Number(row.dataset.presenceId));
+ row.classList.toggle('audit-user-online',online);
+ row.querySelector('[data-online-badge]').hidden=!online;
+}
+function updateAuditPresence(ids){
+ const next=new Set(ids);
+ if(next.size===onlineUserIds.size && [...next].every(id=>onlineUserIds.has(id)))return;
+ onlineUserIds=next;
+ $('auditUsers').querySelectorAll('[data-presence-id]').forEach(paintAuditPresence);
+}
 function renderAuditUserList(){
- $('auditUsers').innerHTML=(adminSession?'<p><button class="btn small" type="button" data-admin-users-refresh>Обновить список</button></p>':'')+(auditUsers.length?auditUsers.filter(user=>adminSession||!user.deleted).map(user=>`<div class="audit-user"><div><strong>${escapeHtml(user.displayName)}</strong><span>${escapeHtml(roleLabel(user.role))} · ${escapeHtml(user.enterprise||'Предприятие не указано')}</span><small class="audit-user-status">${user.deleted?'Удалён · история сохранена':user.active?'Вход и подпись разрешены':'Вход и подпись заблокированы'}</small></div><code title="Отпечаток открытого ключа">${escapeHtml(user.keyFingerprint)}</code>${adminSession?`<div class="audit-user-tools">${user.deleted?'':`<button class="btn small" type="button" data-admin-user-edit="${user.id}">Изменить</button>`}<button class="btn small" type="button" data-admin-user-statistics="${user.id}">Статистика</button></div>`:''}</div>`).join(''):'');
+ const deletedCount=auditUsers.filter(user=>user.deleted).length;
+ if(!adminSession || !deletedCount)showDeletedUsers=false;
+ $('adminDirectoryControls').hidden=!adminSession;
+ const toggle=$('toggleDeletedUsers');
+ toggle.hidden=!adminSession || !deletedCount;
+ toggle.setAttribute('aria-expanded',String(showDeletedUsers));
+ toggle.textContent=showDeletedUsers?'Скрыть удалённых':'Показать удалённых ('+deletedCount+')';
+ const visible=auditUsers.filter(user=>!user.deleted || showDeletedUsers);
+ $('auditUsers').innerHTML=visible.map(user=>{
+  const showPresence=adminSession && user.active && !user.deleted;
+  const permission=user.deleted?'Удалён · история сохранена':user.active?'Вход и подпись разрешены':'Вход и подпись заблокированы';
+  const edit=user.deleted?'':`<button class="btn small" type="button" data-admin-user-edit="${user.id}">Изменить</button>`;
+  return `<div class="audit-user" data-profile-id="${user.id}" ${showPresence?'data-presence-id="'+user.id+'"':''}>
+   <div><strong>${escapeHtml(user.displayName)}</strong>${showPresence?'<span class="audit-online-badge" data-online-badge hidden>В сети</span>':''}
+   <span>${escapeHtml(roleLabel(user.role))} · ${escapeHtml(user.enterprise||'Предприятие не указано')}</span>
+   <small class="audit-user-status">${permission}</small></div>
+   <code title="Отпечаток открытого ключа">${escapeHtml(user.keyFingerprint)}</code>
+   ${adminSession?`<div class="audit-user-tools">${edit}<button class="btn small" type="button" data-admin-user-statistics="${user.id}">Статистика</button></div>`:''}</div>`;
+ }).join('');
+ $('auditUsers').querySelectorAll('[data-presence-id]').forEach(paintAuditPresence);
 }
 async function refreshAuditUsers(){
  const epoch=networkEpoch,users=await B.listAuditUsers();if(epoch!==networkEpoch)return auditUsers;auditUsers=users;
@@ -278,7 +321,7 @@ function resetAfterRestore(candidate){state=candidate||{databaseId:null,project:
 async function restoreBackup(fileName,expectedCreatedAt){const epoch=networkEpoch,userId=Number($('backupAdmin').value),pin=$('backupAdminPin').value;if(!userId||!pin){$('backupResult').innerHTML='<div class="notice err">Для восстановления выберите администратора и введите PIN.</div>';return}if(!confirm('Восстановить выбранную копию? Текущее состояние базы будет предварительно сохранено отдельной страховой копией.'))return;try{const currentId=state.databaseId,result=await B.restoreBackup(fileName,userId,pin,expectedCreatedAt),candidate=Number.isSafeInteger(currentId)?await B.loadById(currentId):null;if(epoch!==networkEpoch)return;resetAfterRestore(candidate);$('backupResult').innerHTML=`<div class="notice ok"><b>Восстановление проверено.</b> Проектов: ${result.projectCount}; событий журнала: ${result.auditEventCount}; SQLite: ${escapeHtml(result.integrityCheck)}. Страховая копия: ${escapeHtml(result.safetyBackupFileName)}.</div>`;await refreshAuditUsers();await loadAuditEvents();await loadBackups()}catch(e){$('backupResult').innerHTML=`<div class="notice err">${escapeHtml(e)}</div>`}}
 function setAuditView(view,focusTab=false){if(view!=='profiles')userAdministration.close();document.querySelectorAll('[data-audit-view]').forEach(button=>{const active=button.dataset.auditView===view;button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;if(active&&focusTab)button.focus()});document.querySelectorAll('[data-audit-panel]').forEach(panel=>{const active=panel.dataset.auditPanel===view;panel.classList.toggle('hidden-pane',!active);panel.setAttribute('aria-hidden',String(!active))});if(view==='dictionary'){$('dictionarySearch').value='';loadDictionary()}if(view==='backups')void loadBackups()}
 function updateAuditScope(){const text=Number.isSafeInteger(state.databaseId)?`Область: текущий проект — заказ № ${state.project.orderNo||'—'} · ${state.project.name||'Без названия'}`:'Область: вся база проектов';$('auditScope').textContent=text;$('verifyScope').textContent=text}
-function setAdminPageMode(profilesOnly){userAdministration.close();renderAuditUserList();updateAuditProfileMode();$('auditModal').classList.toggle('profiles-only',profilesOnly);$('adminPageTitle').textContent=profilesOnly?'Пользователи и ключи':'Интерфейс администратора';$('adminPageDescription').textContent=profilesOnly?'Добавлять и удалять профили могут только администраторы. Сменить личный PIN можно в верхней панели.':'Пользователи, их статистика, справочники, подписанный журнал и резервные копии отделены от рабочего реестра.'}
+function setAdminPageMode(profilesOnly){showDeletedUsers=false;userAdministration.close();renderAuditUserList();updateAuditProfileMode();$('auditModal').classList.toggle('profiles-only',profilesOnly);$('adminPageTitle').textContent=profilesOnly?'Пользователи и ключи':'Интерфейс администратора';$('adminPageDescription').textContent=profilesOnly?'Добавлять и удалять профили могут только администраторы. Сменить личный PIN можно в верхней панели.':'Пользователи, их статистика, справочники, подписанный журнал и резервные копии отделены от рабочего реестра.'}
 async function openProfiles(){if(activeView==='statistics'&&statisticsController&&!await statisticsController.requestLeave())return;const epoch=networkEpoch;if(!B.native()){message('err','Профили подписи доступны только в Windows-приложении.');return}try{await refreshAuditUsers();if(epoch!==networkEpoch)return;adminSession=auditUsers.find(user=>user.active&&user.role==='admin'&&user.id===networkSessionUserId)||null;setAdminPageMode(true);setWorkspace('admin');setAuditView('profiles');$('adminSessionLabel').textContent=adminSession?'Администратор: '+adminSession.displayName:auditUsers.length?'Рабочие профили':'Первичная настройка администратора';if(!auditUsers.length)$('createUserDetails').open=true}catch(e){message('err','Не удалось открыть профили: '+e)}}
 async function enterAdminWorkspace(user=null){if(activeView==='statistics'&&statisticsController&&!await statisticsController.requestLeave())return;adminSession=user;setAdminPageMode(false);setWorkspace('admin');setAuditView('journal');updateAuditScope();$('adminSessionLabel').textContent=user?`Администратор: ${user.displayName}`:'Первичная настройка администратора';$('auditVerification').innerHTML='';$('backupResult').innerHTML='';await Promise.all([loadAuditEvents(),loadBackups()])}
 async function openAudit(){const epoch=networkEpoch;if(!B.native()){message('err','Интерфейс администратора доступен только в Windows-приложении.');return}try{await refreshAuditUsers();if(epoch!==networkEpoch)return;const admins=auditUsers.filter(user=>user.active&&user.role==='admin');if(!admins.length){await openProfiles();if(epoch!==networkEpoch)return;message('info','Создайте первый профиль. Он автоматически станет первым администратором.');return}if(B.native()){const current=admins.find(user=>user.id===networkSessionUserId);if(!current){message('err','Войдите в программу под своим профилем администратора.');return}$('adminLoginUser').innerHTML=userOptions([current]);}$('adminLoginPin').value='';$('adminLoginError').innerHTML='';openModal('adminLoginModal')}catch(e){message('err','Не удалось открыть вход администратора: '+e)}}
@@ -483,6 +526,7 @@ function clearProjectWorkspace(){
  syncForm();render();
 }
 function clearNetworkIdentity(){
+ updateAuditPresence([]);
  showSessionEnterprise(null);
  projectCatalog.clear();
  resetStatistics();
@@ -519,11 +563,12 @@ async function pollNetworkSession(){
    if(!networkSessionActive&&!$('networkLoginBtn').disabled)$('networkLoginStatus').textContent='Сеанс завершён. Войдите под своим профилем, чтобы продолжить работу.';
    return;
   }
+  updateAuditPresence(status.active && status.role==='admin' && status.userId===networkSessionUserId && Array.isArray(status.onlineUserIds)?status.onlineUserIds:[]);
   updateNetworkState(status);
   if(networkSessionActive&&!status.active){networkEpoch++;networkSessionActive=false;clearNetworkIdentity();clearTimeout(networkDraftTimer);lockNetworkWorkspace(true);$('networkLoginPin').value='';$('networkLoginModal').classList.add('open');$('networkLoginStatus').className='network-login-status error';$('networkLoginStatus').textContent='Сеанс завершён. Войдите повторно. Несохранённый проект остаётся в этом окне.';return}
   if(status.evictionRequested){networkEvictionStarted=true;updateNetworkState(status,'Входит администратор · сохраняем черновик и закрываем сеанс…');if(!await flushNetworkDraft(true))throw Error('Не удалось сохранить черновик');await B.networkFinishEviction();}
  }
- catch(_error){updateNetworkState({active:false,occupied:'?',maximum:SESSION_LIMIT},desktopLocal()?'Локальная база временно недоступна':'Общая папка временно недоступна')}
+ catch(_error){updateAuditPresence([]);updateNetworkState({active:false,occupied:'?',maximum:SESSION_LIMIT},desktopLocal()?'Локальная база временно недоступна':'Общая папка временно недоступна')}
  finally{if(networkPollPending===pending)networkPollPending=null;networkEvictionStarted=false}
 }
 function activateNetworkSession(status,showOnboarding=true){
