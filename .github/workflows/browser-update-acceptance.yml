@@ -1,0 +1,61 @@
+name: Browser update in-place acceptance
+on:
+  push:
+    branches: [qa/browser-overlay-20261207]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [edge, chrome, firefox, yandex]
+    runs-on: windows-2022
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          run-id: 47875485876
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          run-id: 47875485876
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/fixture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: pwsh
+        run: |
+          git diff --exit-code 53e249087152dd7e5fe2315b709c1f60483d374a HEAD -- server src-tauri .cargo
+          if($LASTEXITCODE){throw 'Runtime source changed'}
+          Expand-Archive "$env:RUNNER_TEMP/runtime/*.zip" "$env:RUNNER_TEMP/kit"
+          $kit="$env:RUNNER_TEMP/kit"
+          if(!(Select-String -LiteralPath "$kit/BUILD.txt" -SimpleMatch 'Browser source 53e249087152dd7e5fe2315b709c1f60483d374a')){throw 'Runtime package has unexpected source'}
+          Copy-Item -Path frontend/* -Destination "$kit/frontend" -Recurse -Force
+          node scripts/browser/prepare-assets.cjs "$kit/frontend"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          mkdir dist/browser-evidence
+          npm ci --no-audit --no-fund
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
+          node tests/browser-parity/accept.cjs $kit "$env:RUNNER_TEMP" dist/browser-evidence ${{ matrix.engine }}
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          if('${{ matrix.engine }}' -eq 'edge'){
+            python -m pip install pymupdf
+            python tests/browser-parity/check-gantt-paper.py dist/browser-evidence
+            if($LASTEXITCODE){exit $LASTEXITCODE}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.engine }}-in-place
+          path: dist/browser-evidence/
