@@ -77,14 +77,29 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
     if source.stamp.time>target.stamp.time {next.project=src.project.clone();}
     let by_uid:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.uid.clone(),i)).collect();
     let by_seq:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.seq,i)).collect();
+    let source_uids:BTreeSet<_>=src.stages.iter().map(|stage|stage.uid.as_str()).collect();
+    let unmatched_titles:BTreeSet<_>=old.stages.iter().filter(|stage|!source_uids.contains(stage.uid.as_str()))
+        .map(|stage|stage.title.trim()).collect();
     let mut link=BTreeMap::new();let mut claimed=BTreeSet::new();
     for s in &src.stages {
-        let matched=by_uid.get(&s.uid).or_else(||by_seq.get(&s.seq).filter(|&&i|old.stages[i].title.trim()==s.title.trim()));
+        let matched=if let Some(index)=by_uid.get(&s.uid) {
+            Some(index)
+        }else if let Some(index)=by_seq.get(&s.seq) {
+            let candidate=&old.stages[*index];
+            if candidate.title.trim()!=s.title.trim() || source_uids.contains(candidate.uid.as_str()) {
+                return Err(format!("у этапа № {} расходятся идентификаторы и название",s.seq));
+            }
+            Some(index)
+        }else{
+            if unmatched_titles.contains(s.title.trim()) {
+                return Err(format!("для этапа № {} найдено одноимённое рабочее задание с другим номером",s.seq));
+            }
+            None
+        };
         let uid=matched.map_or_else(||s.uid.clone(),|&i|old.stages[i].uid.clone());
         if !claimed.insert(uid.clone()){return Err("неоднозначное совпадение этапов".into())}
         link.insert(s.uid.clone(),uid);
     }
-    let mut used:BTreeSet<_>=old.stages.iter().map(|s|s.seq).collect();
     next.next_seq=next.next_seq.max(src.next_seq);
     let (mut added,mut updated,mut retained)=(0,0,0);
     for s in &src.stages {
@@ -101,7 +116,6 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
             }
         }else{
             let mut new=s.clone();new.parent_uid=parent;
-            if !used.insert(new.seq){new.seq=next.next_seq;used.insert(new.seq);next.next_seq+=1;}
             stamps.insert(uid.clone(),incoming.clone());next.stages.push(new);added+=1;
         }
     }
@@ -189,4 +203,60 @@ pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     }
     tx.execute("INSERT OR REPLACE INTO exchange_files(id,digest) VALUES(?,?)",params![WATERMARK,report["sourceTime"].as_str()]).map_err(err)?;
     tx.commit().map_err(err)?;report["projects"]=json!(changed);report["applied"]=json!(true);Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture()->ProductionSnapshot {
+        serde_json::from_value(json!({
+            "project":{"name":"Учебный проект","orderNo":"501","initiator":"Отдел","executor":"Группа","enterprise":"Площадка","start":"2026-01-01","deadline":"2026-12-31"},
+            "stages":[{"uid":"alpha","seq":1,"sort":1,"parentUid":null,"title":"Проверка","executor":"Группа","addressees":"Служба","start":"2026-01-01","deadline":"2026-12-14","status":"new","comment":""}],"nextSeq":2
+        })).unwrap()
+    }
+    fn entry(snapshot:&ProductionSnapshot, when:&str)->Entry {
+        let version=stamp(when.into(),when.into()).unwrap();
+        Entry{id:1,guid:"one".into(),name:snapshot.project.name.clone(),order:snapshot.project.order_no.clone(),
+            removed:false,stamp:version.clone(),time:version.time,hashes:Vec::new(),
+            stages:snapshot.stages.iter().map(|s|(s.uid.clone(),version.clone())).collect()}
+    }
+    #[test]
+    fn compares_instants_strictly_and_refuses_a_future_clock(){
+        let source=instant("2026-01-01T01:00:00.000001+01:00").unwrap();
+        let equal=instant("2026-01-01T00:00:00.000001Z").unwrap();
+        assert!(fresh(source,Some(equal)).is_err());
+        assert!(fresh(equal,Some(instant("2026-01-01T00:00:00Z").unwrap())).is_ok());
+        assert!(fresh(equal,Some(instant("2026-01-01T00:00:01Z").unwrap())).is_err());
+        assert!(fresh(instant("2099-01-01T00:00:00Z").unwrap(),None).is_err());
+    }
+    #[test]
+    fn merge_preserves_local_only_rows_done_and_local_comments(){
+        let mut local=fixture();local.stages[0].status=StageStatus::Done;
+        local.stages[0].comment="Местное примечание".into();
+        let mut retained=local.stages[0].clone();retained.uid="local".into();retained.seq=2;
+        local.stages.push(retained);local.next_seq=3;
+        let mut incoming=fixture();incoming.stages[0].deadline="2026-12-22".into();
+        let mut child=incoming.stages[0].clone();child.uid="child".into();child.seq=3;child.title="Сверка".into();
+        child.parent_uid=Some("alpha".into());child.status=StageStatus::Hold;
+        incoming.stages.push(child);incoming.next_seq=4;
+        let target=entry(&local,"2026-01-01T00:00:00Z");
+        let source=entry(&incoming,"2026-01-02T00:00:00Z");
+        let (merged,_,added,updated,done)=merge(&source,&incoming,&target,&local).unwrap();
+        assert_eq!((added,updated,done),(1,1,1));assert_eq!(merged.stages.len(),3);
+        assert_eq!(merged.stages[0].status,StageStatus::Done);assert_eq!(merged.stages[0].deadline,"2026-12-22");
+        assert_eq!(merged.stages[0].comment,"Местное примечание");
+        assert_eq!(merged.stages[1].uid,"local");assert_eq!(merged.stages[2].parent_uid.as_deref(),Some("alpha"));
+        assert_eq!(merged.stages[2].status,StageStatus::Hold);
+    }
+    #[test]
+    fn older_row_is_preserved_and_conflicting_identity_is_reported(){
+        let local=fixture();let mut incoming=local.clone();incoming.stages[0].deadline="2026-12-22".into();
+        let target=entry(&local,"2026-01-03T00:00:00Z");
+        let source=entry(&incoming,"2026-01-01T00:00:00Z");
+        let (saved,_,_,changed,_)=merge(&source,&incoming,&target,&local).unwrap();
+        assert_eq!(changed,0);assert_eq!(saved.stages[0].deadline,"2026-12-14");
+        incoming.stages[0].uid="unrelated".into();incoming.stages[0].title="Другое задание".into();
+        let source=entry(&incoming,"2026-01-04T00:00:00Z");
+        assert!(merge(&source,&incoming,&target,&local).is_err());
+    }
 }
