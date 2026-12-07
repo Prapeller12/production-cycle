@@ -191,6 +191,7 @@ pub(crate) fn create_backup_from_connection(
         "manual" => "production-cycle_manual_latest.db",
         "before-migration" => "production-cycle_before-migration_latest.db",
         "before-restore" => "production-cycle_before-restore_latest.db",
+        "before-project-sync" => "production-cycle_before-project-sync_latest.db",
         _ => return Err("Неизвестный тип резервной копии.".into()),
     };
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;

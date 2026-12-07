@@ -7,7 +7,7 @@ async function verifyAdminDirectory({page,name,url,admin,reviewer,call,click,pro
   await page.waitForSelector(onlineRow(admin.id),{visible:true});
   assert.equal(await page.$(onlineRow(reviewer.id)),null);
 
-  if(name==='chrome'){
+  {
     const second=await page.browser().createBrowserContext();
     try {
       const colleague=await second.newPage();
@@ -17,6 +17,14 @@ async function verifyAdminDirectory({page,name,url,admin,reviewer,call,click,pro
       await call(colleague,'network_login',{userId:reviewer.id,pin:'837492'});
       assert.equal((await call(colleague,'network_status')).onlineUserIds,undefined);
       await page.waitForSelector(onlineRow(reviewer.id),{visible:true});
+      const color=await page.$eval(visibleRow(reviewer.id),r=>getComputedStyle(r).backgroundColor);
+      assert.equal(color,'rgb(224, 243, 231)');
+      await page.bringToFront();
+      await page.click('#refreshAuditDirectory');
+      await page.waitForSelector(onlineRow(reviewer.id),{visible:true});
+      for(const command of ['exchange_sync_preview','exchange_sync_commit']){
+        await assert.rejects(call(colleague,command,{data:'AA==',passphrase:'',token:'test',pin:'837492',comment:'Проверка роли',trust:true}),/администратор/);
+      }
       await call(colleague,'network_logout');
       await page.waitForSelector(onlineRow(reviewer.id),{hidden:true});
     } finally { await second.close(); }

@@ -1,0 +1,192 @@
+//! Bulk reconciliation of complete snapshots on an occupied browser server.
+use crate::{audit, exchange_core::{bytes, check, err, hash, R}, exchange_file,
+    production::{load_snapshot_by_id_conn, save_snapshot_tx, ProductionDb, ProductionSnapshot, StageStatus}};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Time = DateTime<Utc>;
+const WATERMARK: &str = "project-sync:accepted-content-time:v1";
+
+fn instant(s: &str) -> R<Time> {
+    DateTime::parse_from_rfc3339(s).map(|t|t.with_timezone(&Utc)).map_err(|_|"В базе отсутствует достоверная дата изменения данных.".into())
+}
+#[derive(Clone)]
+struct Stamp { created:String, updated:String, time:Time }
+fn stamp(created:String, updated:String)->R<Stamp> {
+    let time=instant(&updated)?;
+    Ok(Stamp{created,updated,time})
+}
+struct Entry {
+    id:i64, guid:String, name:String, order:String, removed:bool, stamp:Stamp,
+    stages:BTreeMap<String,Stamp>, time:Time, hashes:Vec<String>,
+}
+fn entries(c:&Connection)->R<Vec<Entry>>{
+    let mut all=BTreeMap::new();
+    let mut q=c.prepare("SELECT p.id,x.guid,p.name,p.order_no,p.deleted_at,p.created_at,p.updated_at FROM production_cycle p JOIN exchange_project x ON x.project_id=p.id ORDER BY p.id").map_err(err)?;
+    let mut rows=q.query([]).map_err(err)?;
+    while let Some(r)=rows.next().map_err(err)? {
+        let id=r.get(0).map_err(err)?;
+        let deleted:Option<String>=r.get(4).map_err(err)?;
+        let st=stamp(r.get(5).map_err(err)?,r.get(6).map_err(err)?)?;
+        let time=deleted.as_deref().map(instant).transpose()?.map_or(st.time,|t|t.max(st.time));
+        all.insert(id, Entry{id,guid:r.get(1).map_err(err)?,name:r.get(2).map_err(err)?,order:r.get(3).map_err(err)?,removed:deleted.is_some(),stamp:st,stages:BTreeMap::new(),time,hashes:vec![]});
+    }
+    let mut q=c.prepare("SELECT cycle_id,uid,created_at,updated_at FROM production_stage").map_err(err)?;
+    let mut rows=q.query([]).map_err(err)?;
+    while let Some(r)=rows.next().map_err(err)? {
+        let e=all.get_mut(&r.get::<_,i64>(0).map_err(err)?).ok_or("Нарушена связь этапа с проектом.")?;
+        let st=stamp(r.get(2).map_err(err)?,r.get(3).map_err(err)?)?;
+        e.time=e.time.max(st.time);e.stages.insert(r.get(1).map_err(err)?,st);
+    }
+    let mut q=c.prepare("SELECT project_id,event_hash FROM audit_event UNION ALL SELECT project_id,event_hash FROM exchange_history").map_err(err)?;
+    let mut rows=q.query([]).map_err(err)?;
+    while let Some(r)=rows.next().map_err(err)? {
+        if let Some(e)=all.get_mut(&r.get::<_,i64>(0).map_err(err)?) {e.hashes.push(r.get(1).map_err(err)?);}
+    }
+    Ok(all.into_values().collect())
+}
+fn key(e:&Entry)->(String,String){(e.order.trim().to_lowercase(),e.name.trim().to_lowercase())}
+fn snapshot(c:&Connection,id:i64)->R<ProductionSnapshot>{
+    load_snapshot_by_id_conn(c,id).map_err(err)?.ok_or_else(||"Состав проектов изменился.".into())
+}
+fn clock(c:&Connection, projects:&[Entry])->R<Option<Time>>{
+    let accepted:Option<String>=c.query_row("SELECT digest FROM exchange_files WHERE id=?",[WATERMARK],|r|r.get(0)).optional().map_err(err)?;
+    Ok(projects.iter().map(|e|e.time).chain(accepted.as_deref().map(instant).transpose()?).max())
+}
+fn fresh(source:Time, target:Option<Time>)->R<()> {
+    if source>Utc::now(){return Err("Дата изменений в файле находится в будущем. Проверьте часы источника и сервера.".into())}
+    if target.is_some_and(|t|source<=t){return Err(format!("Нужна строго более новая база. Изменения файла {} · рабочая база {} (UTC).",source.to_rfc3339(),target.unwrap().to_rfc3339()))}
+    Ok(())
+}
+#[derive(Default,Serialize)]
+#[serde(rename_all="camelCase")]
+struct Summary {
+    new_projects:usize, updated_projects:usize, added_stages:usize, updated_stages:usize,
+    retained_done:usize, unchanged_projects:usize, skipped:Vec<String>,
+}
+struct Write {
+    before:Option<ProductionSnapshot>, after:ProductionSnapshot, project:Stamp,
+    stages:BTreeMap<String,Stamp>, hashes:Vec<crate::audit::transfer_history::Proof>, source_key:String,
+}
+fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionSnapshot)->R<(ProductionSnapshot,BTreeMap<String,Stamp>,usize,usize,usize)> {
+    let mut next=old.clone(); let mut stamps=target.stages.clone();
+    if source.stamp.time>target.stamp.time {next.project=src.project.clone();}
+    let by_uid:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.uid.clone(),i)).collect();
+    let by_seq:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.seq,i)).collect();
+    let mut link=BTreeMap::new();let mut claimed=BTreeSet::new();
+    for s in &src.stages {
+        let matched=by_uid.get(&s.uid).or_else(||by_seq.get(&s.seq).filter(|&&i|old.stages[i].title.trim()==s.title.trim()));
+        let uid=matched.map_or_else(||s.uid.clone(),|&i|old.stages[i].uid.clone());
+        if !claimed.insert(uid.clone()){return Err("неоднозначное совпадение этапов".into())}
+        link.insert(s.uid.clone(),uid);
+    }
+    let mut used:BTreeSet<_>=old.stages.iter().map(|s|s.seq).collect();
+    next.next_seq=next.next_seq.max(src.next_seq);
+    let (mut added,mut updated,mut retained)=(0,0,0);
+    for s in &src.stages {
+        let uid=&link[&s.uid]; let incoming=&source.stages[&s.uid];
+        let parent=s.parent_uid.as_ref().map(|p|link.get(p).cloned().ok_or("неизвестный головной этап")).transpose()?;
+        if let Some(&i)=by_uid.get(uid) {
+            let local=&mut next.stages[i];
+            if uid!=&s.uid && local.parent_uid!=parent {return Err("неоднозначная подчинённость этапов".into())}
+            if incoming.time<=target.stages[uid].time {continue}
+            let status=if local.status==StageStatus::Done && s.status!=StageStatus::Done {retained+=1;StageStatus::Done}else{s.status};
+            if local.start!=s.start || local.deadline!=s.deadline || local.status!=status {
+                local.start=s.start.clone();local.deadline=s.deadline.clone();local.status=status;updated+=1;
+                let mut st=incoming.clone();st.created=target.stages[uid].created.clone();stamps.insert(uid.clone(),st);
+            }
+        }else{
+            let mut new=s.clone();new.parent_uid=parent;
+            if !used.insert(new.seq){new.seq=next.next_seq;used.insert(new.seq);next.next_seq+=1;}
+            stamps.insert(uid.clone(),incoming.clone());next.stages.push(new);added+=1;
+        }
+    }
+    check(&next)?;
+    Ok((next,stamps,added,updated,retained))
+}
+fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
+        proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>)->R<(Value,Vec<Write>)> {
+    let incoming=entries(src)?;let local=entries(dst)?;
+    let latest=incoming.iter().filter(|e|!e.removed).map(|e|e.time).max().ok_or("В файле нет действующих проектов.")?;
+    let previous=clock(dst,&local)?;fresh(latest,previous)?;
+    let mut sources=BTreeMap::new();
+    for e in &incoming{*sources.entry(key(e)).or_insert(0usize)+=1;}
+    let mut hash_ids=BTreeMap::<&str,BTreeSet<i64>>::new();
+    for e in &local{for h in &e.hashes{hash_ids.entry(h).or_default().insert(e.id);}}
+    let mut summary=Summary::default();let mut writes=Vec::new();let mut occupied=BTreeSet::new();let mut revisions=Vec::new();
+    for s in incoming.iter().filter(|p|!p.removed){
+        let label=format!("{} · {}",s.order,s.name);
+        let mut ids=BTreeSet::new();
+        for h in &s.hashes {if let Some(found)=hash_ids.get(h.as_str()){ids.extend(found.iter().copied());}}
+        if !legacy {ids.extend(local.iter().filter(|d|d.guid==s.guid).map(|d|d.id));}
+        let matches:Vec<_>=local.iter().filter(|d|key(d)==key(s)).collect();
+        let dest=if ids.len()==1 {local.iter().find(|d|ids.contains(&d.id))}
+            else if ids.is_empty() && matches.is_empty() && sources[&key(s)]==1 {None}
+            else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
+            else {summary.skipped.push(format!("{label} — неоднозначное совпадение проектов"));continue};
+        let from=snapshot(src,s.id)?;
+        let history=proofs.get(&s.guid).cloned().unwrap_or_default();
+        if let Some(d)=dest {
+            if !occupied.insert(d.id){return Err("Два проекта из файла ссылаются на один рабочий проект. Проверьте состав снимка.".into())}
+            if d.removed {summary.skipped.push(format!("{label} — проект удалён на сервере"));continue}
+            let before=snapshot(dst,d.id)?;
+            revisions.push((d.id,before.base_revision.clone(),d.time));
+            if s.time<d.time {summary.skipped.push(format!("{label} — на сервере есть более свежие данные"));continue}
+            let (after,stages,added,updated,retained)=match merge(s,&from,d,&before){
+                Ok(result)=>result,Err(reason)=>{summary.skipped.push(format!("{label} — {reason}"));continue}
+            };
+            summary.retained_done+=retained;
+            if added==0 && updated==0 && bytes(&before.project)?==bytes(&after.project)? {summary.unchanged_projects+=1;continue}
+            let mut project=if s.stamp.time>d.stamp.time {s.stamp.clone()}else{d.stamp.clone()};
+            project.created=d.stamp.created.clone();
+            summary.updated_projects+=1;summary.added_stages+=added;summary.updated_stages+=updated;
+            writes.push(Write{before:Some(before),after,project,stages,hashes:history,source_key:s.guid.clone()});
+        }else{
+            let mut after=from;after.database_id=None;after.base_revision=None;check(&after)?;
+            summary.new_projects+=1;summary.added_stages+=after.stages.len();
+            writes.push(Write{before:None,after,project:s.stamp.clone(),stages:s.stages.clone(),hashes:history,source_key:s.guid.clone()});
+        }
+    }
+    let token=hash(&bytes(&(source_id,admin_id,latest,previous,&summary,revisions))?);
+    Ok((json!({"token":token,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":!writes.is_empty()}),writes))
+}
+
+pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool)>)->R<Value>{
+    if user.role!="admin"||!user.active||user.deleted{return Err("Обновлять базу проектов может только администратор.".into())}
+    if data.len()>exchange_file::MAX*4/3+8{return Err("Превышен допустимый размер базы.".into())}
+    let raw=STANDARD.decode(data).map_err(err)?;let file_id=hash(&raw);
+    let packet=exchange_file::read(&raw,&pass)?;let legacy=packet.kind=="legacy";
+    let image=packet.image.as_ref().ok_or("Выберите полную базу с датами сохранения проектов и этапов.")?;
+    let mut source=Connection::open_in_memory().map_err(err)?;image.write_new(&mut source)?;
+    let proofs:BTreeMap<_,_>=image.project_proofs()?.into_iter().collect();
+    for list in proofs.values(){audit::transfer_history::verify_chain(list)?;}
+    let mut c=db.conn.lock().map_err(err)?;
+    let tx=c.transaction_with_behavior(if approval.is_some(){TransactionBehavior::Immediate}else{TransactionBehavior::Deferred}).map_err(err)?;
+    let (mut report,writes)=plan(&source,&tx,legacy,&file_id,user.id,&proofs)?;
+    let Some((token,pin,comment,trust))=approval else{return Ok(report)};
+    if !trust||Some(token.as_str())!=report["token"].as_str()||writes.is_empty(){return Err("Состав базы изменился или нет изменений. Повторите предпросмотр и подтвердите источник.".into())}
+    audit::authenticate_admin(&tx,user.id,&pin)?;
+    if comment.trim().is_empty(){return Err("Введите комментарий к обновлению.".into())}
+    if let Some(dir)=&db.backup_dir {crate::backup::create_backup_from_connection(&tx,dir,"before-project-sync",true)?;}
+    let mut changed=Vec::new();
+    for w in writes{
+        let id=save_snapshot_tx(&tx,&w.after).map_err(err)?;
+        tx.execute("UPDATE production_cycle SET created_at=?,updated_at=? WHERE id=?",params![w.project.created,w.project.updated,id]).map_err(err)?;
+        for (uid,st) in w.stages{
+            tx.execute("UPDATE production_stage SET created_at=?,updated_at=? WHERE cycle_id=? AND uid=?",params![st.created,st.updated,id,uid]).map_err(err)?;
+        }
+        if w.before.is_none() && !legacy {
+            tx.execute("UPDATE exchange_project SET guid=? WHERE project_id=?",params![w.source_key,id]).map_err(err)?;
+        }
+        audit::transfer_history::import(&tx,id,&w.hashes)?;
+        changed.push(json!({"target":id,"changed":true}));
+        let saved=snapshot(&tx,id)?;
+        audit::record_exchange(&tx,user.id,&pin,id,&comment,w.before.as_ref(),&saved)?;
+    }
+    tx.execute("INSERT OR REPLACE INTO exchange_files(id,digest) VALUES(?,?)",params![WATERMARK,report["sourceTime"].as_str()]).map_err(err)?;
+    tx.commit().map_err(err)?;report["projects"]=json!(changed);report["applied"]=json!(true);Ok(report)
+}

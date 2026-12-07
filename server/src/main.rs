@@ -3,6 +3,7 @@
 mod config;
 mod sessions;
 mod split_store;
+mod project_sync;
 mod backup_schedule;
 mod http;
 mod service;

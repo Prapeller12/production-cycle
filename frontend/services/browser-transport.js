@@ -2,7 +2,7 @@
 (() => {
   if(!window.__PRODUCTION_SERVER__?.enabled)return;
   const headers={'Content-Type':'application/json','X-Production-Request':'1'};
-  const fullFileCommands=new Set(['exchange_preview','exchange_commit','exchange_bootstrap_preview','exchange_bootstrap_commit']);
+  const fullFileCommands=new Set(['exchange_preview','exchange_commit','exchange_bootstrap_preview','exchange_bootstrap_commit','exchange_sync_preview','exchange_sync_commit']);
   function save(blob,name){
     const url=URL.createObjectURL(blob),link=document.createElement('a');
     link.href=url;link.download=name;document.body.append(link);link.click();link.remove();

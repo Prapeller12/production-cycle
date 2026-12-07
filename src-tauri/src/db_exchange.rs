@@ -1325,6 +1325,15 @@ mod exchange_tests {
         }
         let mut output = Connection::open(dir.join("desktop.db")).unwrap();
         crate::vault::copy(&db.conn.lock().unwrap(), &mut output).unwrap();
+        let mut newer=db.load_snapshot_by_id(1).unwrap().unwrap();
+        let mut child=newer.stages[0].clone();
+        child.uid="QA-SYNC-CHILD".into();child.seq=newer.next_seq;child.sort=newer.next_seq;
+        child.parent_uid=Some("S1".into());child.title="Дополнительная проверка".into();
+        newer.next_seq+=1;newer.stages.push(child);
+        newer.stages[0].status=crate::production::StageStatus::Work;newer.stages[0].deadline="2026-12-24".into();
+        db.save_signed_snapshot(&newer,admin.id,PIN,"Обновление тестового снимка",None).unwrap();
+        let mut out=Connection::open(dir.join("newer.db")).unwrap();
+        crate::vault::copy(&db.conn.lock().unwrap(), &mut out).unwrap();
         std::fs::write(dir.join("fingerprint.txt"),reviewer.key_fingerprint).unwrap();
         let old = crate::vault::keyed(&dir.join("prior.db"),rusqlite::OpenFlags::default(),Some("Previous fixture 837492")).unwrap();
         crate::production::initialize_schema(&old).unwrap();

@@ -11,6 +11,16 @@ impl App {
             }
             None
         } else { Some(self.signed_user(token)?) };
+        if matches!(command, "exchange_sync_preview" | "exchange_sync_commit") {
+            let actor=user.as_ref().ok_or("Войдите под профилем администратора.")?;
+            let approval=if command=="exchange_sync_commit" {
+                Some((arg(args,"token")?,arg(args,"pin")?,arg(args,"comment")?,arg(args,"trust")?))
+            }else{None};
+            return value(crate::project_sync::run(&self.db, actor, arg(args,"data")?, arg(args,"passphrase")?, approval)?)
+        }
+        if matches!(command, "exchange_preview" | "exchange_commit" | "exchange_resolve") {
+            return Err("Для записи из файла используйте проверку свежести базы в разделе администратора. Обновите страницу.".into())
+        }
         let session=LocalSession::new(user);
         let db=&self.db;
         let net=&self.mode;

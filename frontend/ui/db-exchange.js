@@ -49,8 +49,14 @@
     $('PassHint').textContent=next==='export'?'От 12 символов. Передайте фразу получателю отдельно.':'Введите фразу переданного файла. Для старой открытой базы оставьте поле пустым.';
     $('Go').textContent=next==='export'?'Скачать базу':'Подписать и применить';forgetSource();status('');}
   function guarded(fn){return async()=>{if(busy)return;const generation=session;busy=true;try{await fn(()=>generation===session)}catch(e){if(generation===session)status(String(e?.message||e))}finally{if(generation===session)busy=false}}}
-  function open(first=false){
-    reset();firstRun=first;tab(first?'import':'export');
+  function open(first=false,role=null){
+    reset();firstRun=first;
+    const server=Boolean(window.ProductionServer);
+    $('ImportTab').hidden=server && !first && role!=='admin';
+    $('ImportTab').textContent=server && !first?'Обновить проекты из базы':'Импортировать базу';
+    if(server && !first)$('ReviewPane').hidden=true;
+    $('Inspect').textContent=server && !first?'Проверить изменения':'Распознать файл';
+    tab(first?'import':'export');
     if(first){
       $('ExportTab').disabled=true;$('ReviewPane').hidden=true;$('CommentLabel').hidden=true;
       $('Go').textContent='Перенести базу';$('PinLabel').textContent='ПИН администратора из переносимой базы';
@@ -120,6 +126,19 @@
     if(!current()||$('File').files[0]!==f)return;
     encoded=url.slice(url.indexOf(',')+1);
     if(firstRun){const res=await invoke('exchange_bootstrap_preview',args());if(current())bootPreview(res);return}
+    if(window.ProductionServer){
+      const result=await invoke('exchange_sync_preview',args());
+      if(!current())return;
+      const box=$('Mapping'), s=result.summary;
+      const localTime=value=>value?new Date(value).toLocaleString('ru-RU'):'нет сохранённых проектов';
+      box.append(el('p','Последние изменения в файле — '+localTime(result.sourceTime)+'. В системе — '+localTime(result.targetTime)+'.'),
+        el('p','Новых проектов: '+s.newProjects+' · Обновляемых: '+s.updatedProjects+' · Новых этапов: '+s.addedStages+' · Обновляемых этапов: '+s.updatedStages));
+      if(s.retainedDone)box.append(el('p','Сохранён статус «Выполнено» у этапов: '+s.retainedDone));
+      if(s.skipped.length){const group=el('details');group.append(el('summary','Пропущено проектов: '+s.skipped.length));for(const item of s.skipped)group.append(el('p',item));box.append(group)}
+      if(!result.canApply){status('Изменений для записи нет.');return}
+      plan=result;checkbox('Источник базы и состав изменений проверены.','trust',box).onchange=updateSignature;
+      updateSignature();status('Введите личный ПИН и комментарий, чтобы подтвердить обновление.');return
+    }
     const res=await invoke('exchange_preview',{...args(),choices:null});if(!current())return;
     catalog=res.complete?[]:await invoke('production_list_projects');if(!current())return;
     status('Нажмите «Обновить», чтобы увидеть изменения до подписи.');
@@ -171,6 +190,14 @@
       if(live()){status('База перенесена. Открывается вход под прежними профилями.');await invoke(window.ProductionServer?'network_logout':'local_logout');location.reload()}return
     }
     if($('Go').disabled)throw Error('Для подписания введите личный ПИН и комментарий и подтвердите источник, если требуется.');
+    if(window.ProductionServer){
+      let result;
+      try{result=await invoke('exchange_sync_commit',{...args(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}
+      catch(error){if(!/ПИН|PIN|комментар/i.test(String(error)) && live())forgetSource();throw error}
+      document.dispatchEvent(new CustomEvent('production-db-imported',{detail:result}));
+      if(live()){forgetSource();$('Pin').value='';status('Обновление сохранено. Добавлено проектов: '+result.summary.newProjects+', этапов: '+result.summary.addedStages+'. Обновлено этапов: '+result.summary.updatedStages+'.')}
+      return
+    }
     let result;try{result=await invoke('exchange_commit',{...args(),addProfiles:addProfiles(),choices:choices(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}catch(error){if(/предпросмотр|сопоставление|проект измен/i.test(String(error))&&live())invalidate();throw error}
     document.dispatchEvent(new CustomEvent('production-db-imported',{detail:result}));
     if(!live())return;
