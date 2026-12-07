@@ -71,6 +71,13 @@ jobs:
           & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
           node tests/browser-parity/accept.cjs "$env:RUNNER_TEMP/kit" "$env:RUNNER_TEMP" dist/browser-evidence ${{ matrix.engine }}
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Check PDF pages saved by Microsoft Edge
+        if: matrix.engine == 'edge'
+        shell: pwsh
+        run: |
+          python -m pip install pymupdf
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python tests/browser-parity/check-gantt-paper.py dist/browser-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

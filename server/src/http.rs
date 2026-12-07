@@ -65,6 +65,13 @@ impl App {
                 }
                 return value(status);
             }
+            "audit_admin_directory" => {
+                let user=self.signed_user(token)?;
+                if user.role!="admin"{return Err("Состояние сети доступно администратору.".into())}
+                let users=self.db.list_audit_users()?;
+                let online=self.sessions.online_user_ids(&users);
+                return value(json!({"users":users,"onlineUserIds":online}));
+            }
             "audit_list_users" => return value(self.db.list_audit_users()?),
             "network_login" => {
                 let id: Option<i64> = arg(&args,"userId")?;

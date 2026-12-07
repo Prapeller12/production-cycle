@@ -1317,7 +1317,7 @@ mod exchange_tests {
                 stage.seq = seq as _;
                 stage.sort = seq as _;
                 stage.parent_uid = (seq > 1).then(||"S1".to_owned());
-                stage.title = format!("Операция {seq}");
+                stage.title = if number==0 && seq==count {"Контрольная операция с длинным наименованием для проверки печати документа на нескольких страницах EDGE-LAST-51".into()}else{format!("Операция {seq}")};
                 snapshot.stages.push(stage);
             }
             snapshot.next_seq = (count + 1) as _;

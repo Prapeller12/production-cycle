@@ -189,9 +189,10 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await page.waitForSelector('#statisticsMount [data-action="settings"]:not([disabled])');
   assert.equal(await page.$(chart('overdueAge')),null);
   assert.ok(await page.$(chart('enterpriseMix')));
-  await require('./project-sync.cjs').verifySync({page,root,temp,name,fixtures,call,fill,click});
+  if(name==='edge')await require('./gantt-paper.cjs').verifyEdgePrint({page,proof,projects,click,fill});
+  await require('./project-sync.cjs').verifySync({page,root,temp,name,fixtures,call,fill,click,admin,url});
   if(name==='chrome')await require('./session-return.cjs').verifySessionReturn({page,url,reviewer,admin,fill,click});
-  const result={adminProjectSync:true,adminDirectory:true,liveOnlineTransitions:true,retainedDeletedProjectHistory:true,sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
+  const result={edgeNativePrint:name==='edge',adminProjectSync:true,adminDirectory:true,liveOnlineTransitions:true,retainedDeletedProjectHistory:true,sessionReturn:name==='chrome',browser:name, version:process.env['PC_'+name.toUpperCase()+'_VERSION'], widths, profiles:2, stages:[51,34,15],dashboardCharts:3,chartWidths:[390,1366],chartPreferencesSaved:true,employeeEnterprise:true,liveReassignment:name==="chrome",signed:true,enterpriseFilter:true,encryptedProfiles:true,loginWidths:[390,1366],legacyTransition:name==='chrome'};
   fs.writeFileSync(path.join(proof,name+'-transfer.json'),JSON.stringify(result,null,2));
   console.log('BROWSER PASS '+JSON.stringify(result));
 }

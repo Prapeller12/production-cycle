@@ -4,7 +4,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 
-async function verifySync({page,root,temp,name,fixtures,call,fill,click}) {
+async function verifySync({page:original,root,temp,name,fixtures,call,fill,click,admin,url}) {
+  const context=await original.browser().createBrowserContext();
+  try{
+  const page=await context.newPage();await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.waitForSelector('#networkLoginModal.open');
+  await fill(page,'#networkLoginUser',String(admin.id));await fill(page,'#networkLoginPin','837492');
+  await click(page,'#networkLoginBtn');await page.waitForSelector('#personalPinBtn',{visible:true});
+  await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
   const first=path.join(fixtures,'desktop.db');
   const full=path.join(temp,'increment-'+name+'.db');
   fs.copyFileSync(path.join(fixtures,'newer.db'),full);
@@ -15,7 +22,7 @@ async function verifySync({page,root,temp,name,fixtures,call,fill,click}) {
   const payload=file=>({data:fs.readFileSync(file).toString('base64'),passphrase:''});
   await assert.rejects(call(page,'exchange_sync_preview',payload(first)),/строго более новую/);
   await click(page,'#registryTab');
-  await click(page,'#importBtn');
+  await page.evaluate(()=>document.querySelector('details.more-actions').open=true);await click(page,'#importBtn');
   await click(page,'#xdbImportTab');
   await (await page.$('#xdbFile')).uploadFile(full);
   await click(page,'#xdbInspect');
@@ -37,5 +44,7 @@ async function verifySync({page,root,temp,name,fixtures,call,fill,click}) {
   const main=saved.stages.find(s=>s.uid==='S1');assert.equal(main.status,'work');assert.equal(main.deadline,'2026-12-24');
   await assert.rejects(call(page,'exchange_sync_preview',payload(full)),/строго более новую/);
   assert.ok(fs.existsSync(path.join(root,'server-data','backups','production-cycle_before-project-sync_latest.db')));
+  await call(page,'network_logout');
+  }finally{await context.close();await original.bringToFront();}
 }
 module.exports={verifySync};

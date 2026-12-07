@@ -79,7 +79,7 @@ function buildStructurePrint(){
 }
 function preparePrintPage(size='A4',margin=8){
  let style=$('activePrintPage');if(!style){style=document.createElement('style');style.id='activePrintPage';document.head.appendChild(style)}
- const rules=`@media print{@page{size:${size} landscape;margin:${margin}mm}}`;if(style.styleSheet)style.styleSheet.cssText=rules;else style.textContent=rules;
+ const rules=`@page{size:${size} landscape;margin:${margin}mm}`;if(style.styleSheet)style.styleSheet.cssText=rules;else style.textContent=rules;
 }
 function clearPrintPage(){const style=$('activePrintPage');if(style)style.parentNode.removeChild(style)}
 function printFailure(error,restore=null){if(restore)restore();message('err','Не удалось открыть печать: '+String(error&&error.message||error)+'. Повторите попытку или откройте этот адрес в другом установленном браузере.')}
@@ -272,7 +272,12 @@ function renderAuditUserList(){
  $('auditUsers').querySelectorAll('[data-presence-id]').forEach(paintAuditPresence);
 }
 async function refreshAuditUsers(){
- const epoch=networkEpoch,users=await B.listAuditUsers();if(epoch!==networkEpoch)return auditUsers;auditUsers=users;
+ const epoch=networkEpoch;
+ const directory=window.ProductionServer && networkSessionRole==='admin'
+   ?await window.ProductionServer.invoke('audit_admin_directory'):null;
+ const users=directory?directory.users:await B.listAuditUsers();
+ if(epoch!==networkEpoch)return auditUsers;
+ auditUsers=users;if(directory)updateAuditPresence(directory.onlineUserIds);
  const adminOptions=userOptions(auditUsers,['admin']);$('saveSigner').innerHTML=userOptions(auditUsers);$('authorizingUser').innerHTML=adminOptions;$('verifyAdmin').innerHTML=adminOptions;$('backupAdmin').innerHTML=adminOptions;$('adminLoginUser').innerHTML=adminOptions;
  renderAuditUserList();updateAuditProfileMode();return auditUsers;
 }
@@ -491,17 +496,39 @@ function renderGantt(){
 function compactGanttForPrint(size){
  const clone=$('ganttChart').cloneNode(true),grid=clone.querySelector('.gantt-grid');if(!grid)return clone.innerHTML;
  grid.style.width='100%';if(!document.documentMode)grid.style.setProperty('--timeline-width','100%');const ticks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')],limits=size==='A3'?{day:24,week:18,month:16,quarter:12}:{day:16,week:12,month:10,quarter:8},limit=limits[ganttScale],stride=Math.max(1,Math.ceil(ticks.length/limit));
- ticks.forEach((tick,i)=>{if(i%stride&&i!==ticks.length-1)tick.remove()});let visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')];if(visibleTicks.length>1){const last=visibleTicks.at(-1),previous=visibleTicks.at(-2),gap=parseFloat(last.style.left)-parseFloat(previous.style.left),safeGap=size==='A3'?9:12;if(gap<safeGap)previous.remove();visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')]}if(visibleTicks.length)visibleTicks.at(-1).classList.add('gantt-tick-last');return clone.innerHTML
+ ticks.forEach((tick,i)=>{if(i%stride&&i!==ticks.length-1)tick.remove()});let visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')];if(visibleTicks.length>1){const last=visibleTicks.at(-1),previous=visibleTicks.at(-2),gap=parseFloat(last.style.left)-parseFloat(previous.style.left),safeGap=size==='A3'?9:12;if(gap<safeGap)previous.remove();visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')]}if(visibleTicks.length && parseFloat(visibleTicks.at(-1).style.left)>88)visibleTicks.at(-1).classList.add('gantt-tick-last');
+ const table=document.createElement('table');table.className='gantt-paper-table';
+ const header=table.createTHead(),body=table.createTBody(),cells=Array.from(grid.children);
+ for(let i=0;i+1<cells.length;i+=2){
+   const row=(i===0?header:body).insertRow();
+   for(const item of [cells[i],cells[i+1]]){
+     const cell=document.createElement(i===0?'th':'td');
+     if(i===0)cell.scope='col';
+     cell.appendChild(item);row.appendChild(cell);
+   }
+ }
+ return table.outerHTML
 }
-function printGantt(size){
- try{
+let ganttPrintRestore=null;
+function prepareGanttPrint(size){
+ if(ganttPrintRestore)ganttPrintRestore();
  if(!state.stages.length){message('err','Добавьте этапы для печати диаграммы Ганта.');return}renderGantt();const scaleText={day:'по дням',week:'по неделям',month:'по месяцам',quarter:'по кварталам'}[ganttScale],oldTitle=document.title;
  $('ganttPrint').innerHTML=`<div class="gantt-print-header"><div><h1>Диаграмма Ганта</h1><div>Заказ № ${escapeHtml(state.project.orderNo||'—')} · ${escapeHtml(state.project.name||'Без названия')}</div></div><div class="gantt-print-meta">Формат ${size}, альбомная ориентация · масштаб ${scaleText}<br>${escapeHtml($('ganttPeriod').textContent)}</div></div><div class="gantt-chart">${compactGanttForPrint(size)}</div>`;
  preparePrintPage(size,size==='A3'?10:8);document.body.classList.add('print-gantt',size==='A3'?'print-gantt-a3':'print-gantt-a4');document.title=`Диаграмма Ганта Заказ ${fileSafe(state.project.orderNo)} ${size}`;
- let restored=false;const restore=()=>{if(restored)return;restored=true;document.body.classList.remove('print-gantt','print-gantt-a3','print-gantt-a4');$('ganttPrint').innerHTML='';document.title=oldTitle;clearPrintPage();window.removeEventListener('afterprint',restore)};window.addEventListener('afterprint',restore);
- message('ok',`Подготовлен ${size}, альбомная ориентация. Если окно печати не появилось, нажмите Ctrl+P. Проверьте формат бумаги и ориентацию в системном окне.`);
- void $('ganttPrint').offsetWidth;schedulePrint(restore)
- }catch(error){printFailure(error)}
+ let restored=false;const restore=()=>{if(restored)return;restored=true;ganttPrintRestore=null;document.body.classList.remove('print-gantt','print-gantt-a3','print-gantt-a4');$('ganttPrint').innerHTML='';document.title=oldTitle;clearPrintPage();window.removeEventListener('afterprint',restore)};window.addEventListener('afterprint',restore);
+ ganttPrintRestore=restore;
+ return restore;
+}
+window.addEventListener('beforeprint',()=>{
+ if(activeView==='gantt' && !ganttPrintRestore && state.stages.length)prepareGanttPrint('A4');
+});
+function printGantt(size){
+ try{
+   const restore=prepareGanttPrint(size);if(!restore)return;
+   // Open the web print dialog on the user's click. Edge can suspend deferred callbacks.
+   if(window.ProductionServer){void $('ganttPrint').offsetHeight;window.print()}
+   else schedulePrint(restore);
+ }catch(error){printFailure(error,ganttPrintRestore)}
 }
 
 function desktopLocal(){return window.ProductionServer?Boolean(window.__PRODUCTION_SERVER__.offline):window.ProductionDesktop&&!window.ProductionShared}

@@ -21,3 +21,17 @@
  .report-stage-table td{font-size:14pt}
  .report-stage-table tfoot{display:table-row-group}
 }
+
+@media print{
+ body.print-gantt .gantt-print,body.print-gantt .gantt-chart{width:100%;max-width:100%;height:auto;overflow:visible}
+ .gantt-paper-table{table-layout:fixed;width:100%;border-collapse:collapse}
+ .gantt-paper-table thead{display:table-header-group}
+ .gantt-paper-table tr{break-inside:avoid;page-break-inside:avoid}
+ .gantt-paper-table td,.gantt-paper-table th{padding:0;border-bottom:.2mm solid #bac6cd;vertical-align:middle;text-align:left}
+ .gantt-paper-table :is(td,th):first-child{width:62mm}
+ .print-gantt-a3 .gantt-paper-table :is(td,th):first-child{width:80mm}
+ body.print-gantt .gantt-paper-table .gantt-label{position:static;display:block;height:auto;min-height:10mm;max-width:none;overflow:visible;padding:1.5mm 2mm!important}
+ body.print-gantt .gantt-paper-table .node-title,body.print-gantt .gantt-paper-table small{display:block;white-space:normal;overflow:visible;overflow-wrap:anywhere;text-overflow:clip}
+ body.print-gantt .gantt-paper-table .gantt-track,body.print-gantt .gantt-paper-table .gantt-axis{position:relative;width:100%;min-width:0}
+ body.print-gantt .gantt-paper-table .gantt-bar{border:.35mm solid #405261;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}

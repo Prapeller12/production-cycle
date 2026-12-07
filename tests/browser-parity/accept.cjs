@@ -53,7 +53,13 @@ async function run(name,binary,puppeteer){
         }catch(error){console.log('Yandex automation pipe: '+error.message+' Retrying with the browser debugger port.')}
       }
     }
-    if(!browser)browser=await puppeteer.launch({browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:name==='yandex'?['--hide-scrollbars']:undefined,waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync']});
+    const edgeProfile=path.join(temp,'edge-print-profile');
+    if(name==='edge' && transferFixture){
+      const printer={recentDestinations:[{id:'Save as PDF',origin:'local',account:''}],selectedDestinationId:'Save as PDF',version:2,isHeaderFooterEnabled:false};
+      fs.mkdirSync(path.join(edgeProfile,'Default'),{recursive:true});
+      fs.writeFileSync(path.join(edgeProfile,'Default','Preferences'),JSON.stringify({printing:{print_preview_sticky_settings:{appState:JSON.stringify(printer)}},savefile:{default_directory:path.resolve(proof)}}));
+    }
+    if(!browser)browser=await puppeteer.launch({...(name==='edge' && transferFixture?{userDataDir:edgeProfile}:{}),browser:name==='firefox'?'firefox':'chrome',executablePath:binary,headless:name==='yandex',ignoreDefaultArgs:name==='yandex'?['--hide-scrollbars']:undefined,waitForInitialPage:false,...(name==='firefox'?{extraPrefsFirefox:{'security.enterprise_roots.enabled':true,'browser.download.folderList':2,'browser.download.dir':downloadDir,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream,text/csv,application/json'}}:{downloadBehavior:{policy:'allow',downloadPath:downloadDir}}),timeout:80000,protocolTimeout:65000,args:name==='firefox'?[]:['--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync',...(name==='edge' && transferFixture?['--kiosk-printing']:[])]});
     page=await browser.newPage();page.setDefaultTimeout(30000);
     page.on('requestfailed',r=>requests.push('FAILED '+r.url().split('/').slice(3).join('/')+' '+r.failure()?.errorText));
     page.on('request',r=>{if(requests.length===100)requests.shift();requests.push(r.method()+' '+r.url().split('/').slice(3).join('/'))});
