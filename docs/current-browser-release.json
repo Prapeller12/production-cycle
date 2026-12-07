@@ -240,5 +240,66 @@
     },
     "timeUtc": "2026-12-05T14:20:47.764603+00:00"
   },
-  "scope": "Synthetic acceptance data. The private production installation and its data were outside the test environment."
+  "scope": "Synthetic acceptance data. The private production installation and its data were outside the test environment.",
+  "latestInPlaceUpdate": {
+    "filename": "ProductionCycle_Server_Update_Windows_x64.zip",
+    "sizeBytes": 5234956,
+    "sha256": "f0d24c81142a45b6d9765ba9a16b35b6d6107bf420e1884ea6c91a294fe3a556",
+    "runtimeCommit": "53e249087152dd7e5fe2315b709c1f60483d374a",
+    "runtimePackageRun": 47875485876,
+    "frontendCommit": "0e2ba7610e330d7122e383b731e4306fc031d813",
+    "testSourceCommit": "0e157ab3367eff9726e2b4bed6e0244161438398",
+    "inPlaceBrowserRun": 47878250448,
+    "files": [
+      "BUILD.txt",
+      "frontend/browser-app.js",
+      "frontend/browser.html",
+      "frontend/dashboards/js/tauri-adapter.js",
+      "frontend/index.html",
+      "frontend/services/browser-transport.js",
+      "frontend/styles/report-print.css",
+      "frontend/styles/user-administration.css",
+      "frontend/ui/app.js",
+      "frontend/ui/db-exchange.js",
+      "frontend/ui/user-administration.js",
+      "production-cycle-server.exe"
+    ],
+    "browserChecks": {
+      "edge": {
+        "version": "158.0.4370.45",
+        "adminProjectSync": true,
+        "liveOnlineTransitions": true,
+        "nativePDF": {
+          "A4": {
+            "pages": 4,
+            "chartBarsOrFills": 51,
+            "rows": 51,
+            "nativeEdgePdf": true
+          },
+          "A3": {
+            "pages": 3,
+            "chartBarsOrFills": 51,
+            "rows": 51,
+            "nativeEdgePdf": true
+          }
+        }
+      },
+      "chrome": {
+        "version": "158.0.8127.89",
+        "adminProjectSync": true,
+        "liveOnlineTransitions": true
+      },
+      "firefox": {
+        "version": "161.0",
+        "adminProjectSync": true,
+        "liveOnlineTransitions": true
+      },
+      "yandex": {
+        "version": "26.10.3.771",
+        "adminProjectSync": true,
+        "liveOnlineTransitions": true
+      }
+    },
+    "scope": "Occupied web server, signed administrator update from a strictly newer full SQLite or PCDB snapshot. Missing rows are added. Completed and locally newer stages are protected. Server configuration, TLS and working data directories are excluded."
+  }
 }
