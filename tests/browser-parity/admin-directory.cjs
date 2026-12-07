@@ -16,6 +16,12 @@ async function verifyAdminDirectory({page,name,url,admin,reviewer,call,click,pro
       assert.equal((await call(colleague,'network_status')).onlineUserIds,undefined);
       await call(colleague,'network_login',{userId:reviewer.id,pin:'837492'});
       assert.equal((await call(colleague,'network_status')).onlineUserIds,undefined);
+      // The employee signed in in a separate context. Resume the administrator's
+      // directory as it would be visible on a second workstation.
+      await page.bringToFront();
+      await page.waitForFunction(()=>document.visibilityState==='visible');
+      const status=await call(page,'network_status');
+      assert.ok(status.onlineUserIds.includes(reviewer.id),'The server omitted the active employee');
       await page.waitForSelector(onlineRow(reviewer.id),{visible:true});
       const color=await page.$eval(visibleRow(reviewer.id),r=>getComputedStyle(r).backgroundColor);
       assert.equal(color,'rgb(224, 243, 231)');
