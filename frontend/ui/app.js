@@ -496,7 +496,7 @@ function renderGantt(){
 function compactGanttForPrint(size){
  const clone=$('ganttChart').cloneNode(true),grid=clone.querySelector('.gantt-grid');if(!grid)return clone.innerHTML;
  grid.style.width='100%';if(!document.documentMode)grid.style.setProperty('--timeline-width','100%');const ticks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')],limits=size==='A3'?{day:24,week:18,month:16,quarter:12}:{day:16,week:12,month:10,quarter:8},limit=limits[ganttScale],stride=Math.max(1,Math.ceil(ticks.length/limit));
- ticks.forEach((tick,i)=>{if(i%stride&&i!==ticks.length-1)tick.remove()});let visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')];if(visibleTicks.length>1){const last=visibleTicks.at(-1),previous=visibleTicks.at(-2),gap=parseFloat(last.style.left)-parseFloat(previous.style.left),safeGap=size==='A3'?9:12;if(gap<safeGap)previous.remove();visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')]}if(visibleTicks.length && parseFloat(visibleTicks.at(-1).style.left)>88)visibleTicks.at(-1).classList.add('gantt-tick-last');
+ ticks.forEach((tick,i)=>{if(i%stride&&i!==ticks.length-1)tick.remove()});let visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')];if(visibleTicks.length>1){const last=visibleTicks[visibleTicks.length-1],previous=visibleTicks[visibleTicks.length-2],gap=parseFloat(last.style.left)-parseFloat(previous.style.left),safeGap=size==='A3'?9:12;if(gap<safeGap)previous.remove();visibleTicks=[...grid.querySelectorAll('.gantt-axis .gantt-tick')]}if(visibleTicks.length && parseFloat(visibleTicks[visibleTicks.length-1].style.left)>88)visibleTicks[visibleTicks.length-1].classList.add('gantt-tick-last');
  const table=document.createElement('table');table.className='gantt-paper-table';
  const header=table.createTHead(),body=table.createTBody(),cells=Array.from(grid.children);
  for(let i=0;i+1<cells.length;i+=2){
@@ -512,7 +512,8 @@ function compactGanttForPrint(size){
 let ganttPrintRestore=null;
 function prepareGanttPrint(size){
  if(ganttPrintRestore)ganttPrintRestore();
- if(!state.stages.length){message('err','Добавьте этапы для печати диаграммы Ганта.');return}renderGantt();const scaleText={day:'по дням',week:'по неделям',month:'по месяцам',quarter:'по кварталам'}[ganttScale],oldTitle=document.title;
+ if(!state.stages.length){message('err','Добавьте этапы для печати диаграммы Ганта.');return}renderGantt();if(!$('ganttChart').querySelector('.gantt-bar')){message('err','Нет видимых этапов для печати. Проверьте фильтры диаграммы.');return}
+ const scaleText={day:'по дням',week:'по неделям',month:'по месяцам',quarter:'по кварталам'}[ganttScale],oldTitle=document.title;
  $('ganttPrint').innerHTML=`<div class="gantt-print-header"><div><h1>Диаграмма Ганта</h1><div>Заказ № ${escapeHtml(state.project.orderNo||'—')} · ${escapeHtml(state.project.name||'Без названия')}</div></div><div class="gantt-print-meta">Формат ${size}, альбомная ориентация · масштаб ${scaleText}<br>${escapeHtml($('ganttPeriod').textContent)}</div></div><div class="gantt-chart">${compactGanttForPrint(size)}</div>`;
  preparePrintPage(size,size==='A3'?10:8);document.body.classList.add('print-gantt',size==='A3'?'print-gantt-a3':'print-gantt-a4');document.title=`Диаграмма Ганта Заказ ${fileSafe(state.project.orderNo)} ${size}`;
  let restored=false;const restore=()=>{if(restored)return;restored=true;ganttPrintRestore=null;document.body.classList.remove('print-gantt','print-gantt-a3','print-gantt-a4');$('ganttPrint').innerHTML='';document.title=oldTitle;clearPrintPage();window.removeEventListener('afterprint',restore)};window.addEventListener('afterprint',restore);
@@ -522,11 +523,31 @@ function prepareGanttPrint(size){
 window.addEventListener('beforeprint',()=>{
  if(activeView==='gantt' && !ganttPrintRestore && state.stages.length)prepareGanttPrint('A4');
 });
+function openGanttPaper(size,restore){
+ const preview=window.open('','_blank');
+ if(!preview){invokePrintDialog(restore);return}
+ try{
+   const doc=preview.document;
+   doc.documentElement.lang='ru';doc.title=document.title;
+   const base=doc.createElement('base');base.href=document.baseURI;doc.head.append(base);
+   for(const node of document.head.querySelectorAll('style,link[rel="stylesheet"]')){
+     doc.head.append(doc.importNode(node,true));
+   }
+   const chart=doc.importNode($('ganttPrint'),true);chart.removeAttribute('aria-hidden');
+   const actions=doc.createElement('nav');actions.className='paper-actions';
+   const title=doc.createElement('strong');title.textContent='Диаграмма Ганта · '+size;
+   const print=doc.createElement('button');print.type='button';print.className='btn primary';print.textContent='Печать';print.id='printPaper';
+   const close=doc.createElement('button');close.type='button';close.className='btn';close.textContent='Закрыть';
+   actions.append(title,print,close);doc.body.className='gantt-paper-window print-gantt print-gantt-'+size.toLowerCase();
+   doc.body.replaceChildren(actions,chart);
+   print.addEventListener('click',()=>preview.print());close.addEventListener('click',()=>preview.close());
+   preview.opener=null;preview.focus();
+ }catch(error){preview.close();throw error}finally{restore()}
+}
 function printGantt(size){
  try{
    const restore=prepareGanttPrint(size);if(!restore)return;
-   // Open the web print dialog on the user's click. Edge can suspend deferred callbacks.
-   if(window.ProductionServer){void $('ganttPrint').offsetHeight;window.print()}
+   if(window.ProductionServer)openGanttPaper(size,restore);
    else schedulePrint(restore);
  }catch(error){printFailure(error,ganttPrintRestore)}
 }

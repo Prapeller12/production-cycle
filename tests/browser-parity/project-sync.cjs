@@ -20,7 +20,7 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   const script="import sqlite3,sys,datetime; c=sqlite3.connect(sys.argv[1]); t=datetime.datetime.now(datetime.timezone.utc).isoformat(); c.execute('update production_cycle set updated_at=? where id=1',(t,)); c.execute('update production_stage set updated_at=? where cycle_id=1',(t,)); c.commit(); c.close()";
   execFileSync('python',['-c',script,full]);
   const payload=file=>({data:fs.readFileSync(file).toString('base64'),passphrase:''});
-  await assert.rejects(call(page,'exchange_sync_preview',payload(first)),/строго более новую/);
+  await assert.rejects(call(page,'exchange_sync_preview',payload(first)),/строго более нов/);
   await click(page,'#registryTab');
   await page.evaluate(()=>document.querySelector('details.more-actions').open=true);await click(page,'#importBtn');
   await click(page,'#xdbImportTab');
@@ -42,7 +42,7 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   assert.equal(saved.stages.filter(s=>s.uid==='QA-SYNC-CHILD').length,1);
   assert.equal(saved.stages.find(s=>s.uid==='QA-SYNC-CHILD').parentUid,'S1');
   const main=saved.stages.find(s=>s.uid==='S1');assert.equal(main.status,'work');assert.equal(main.deadline,'2026-12-24');
-  await assert.rejects(call(page,'exchange_sync_preview',payload(full)),/строго более новую/);
+  await assert.rejects(call(page,'exchange_sync_preview',payload(full)),/строго более нов/);
   assert.ok(fs.existsSync(path.join(root,'server-data','backups','production-cycle_before-project-sync_latest.db')));
   await call(page,'network_logout');
   }finally{await context.close();await original.bringToFront();}
