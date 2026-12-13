@@ -676,7 +676,10 @@ impl ProductionDb {
             ensure_user_slot(&tx)?;
         }
         let mut rng = OsRng;
-        let signing_key = SigningKey::generate(&mut rng);
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        rng.try_fill_bytes(&mut *seed).map_err(|_| "Не удалось создать ключ подписи.".to_string())?;
+        let signing_key = SigningKey::from_bytes(&seed);
+        drop(seed);
         let public_key = signing_key.verifying_key().to_bytes();
         let fingerprint = sha256_hex(&public_key)[..16].to_uppercase();
         let (encrypted, salt, nonce) = encrypt_signing_key(&signing_key, &input.pin)?;

@@ -272,6 +272,9 @@ fn migrate_with(path: &Path, pass: &str) -> Result<()> {
         c.query_row("SELECT sqlcipher_export('secured')", [], |_| Ok(()))
             .map_err(|e| e.to_string())?;
         c.pragma_update(
+            #[cfg(feature="server")]
+            Some("secured"),
+            #[cfg(not(feature="server"))]
             Some(rusqlite::DatabaseName::Attached("secured")),
             "user_version",
             ver,

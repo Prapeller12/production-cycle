@@ -132,17 +132,22 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
             );
         }
         let mut c = Connection::open_in_memory().map_err(err)?;
-        let ptr = std::ptr::NonNull::new(
-            unsafe { rusqlite::ffi::sqlite3_malloc64(raw.len() as u64) }.cast::<u8>(),
-        )
-        .ok_or("Недостаточно памяти.")?;
-        // sqlite3 owns this exact allocation once deserialize takes OwnedData.
-        let owned = unsafe {
-            std::ptr::copy_nonoverlapping(raw.as_ptr(), ptr.as_ptr(), raw.len());
-            rusqlite::serialize::OwnedData::from_raw_nonnull(ptr, raw.len())
-        };
-        c.deserialize(rusqlite::DatabaseName::Main, owned, true)
-            .map_err(err)?;
+        #[cfg(feature = "server")]
+        c.deserialize_read_exact(rusqlite::MAIN_DB, raw, raw.len(), true).map_err(err)?;
+        #[cfg(not(feature = "server"))]
+        {
+            let ptr = std::ptr::NonNull::new(
+                unsafe { rusqlite::ffi::sqlite3_malloc64(raw.len() as u64) }.cast::<u8>(),
+            )
+            .ok_or("Недостаточно памяти.")?;
+            // sqlite3 owns this exact allocation once deserialize takes OwnedData.
+            let owned = unsafe {
+                std::ptr::copy_nonoverlapping(raw.as_ptr(), ptr.as_ptr(), raw.len());
+                rusqlite::serialize::OwnedData::from_raw_nonnull(ptr, raw.len())
+            };
+            c.deserialize(rusqlite::DatabaseName::Main, owned, true)
+                .map_err(err)?;
+        }
         c
     } else {
         vault::validate_phrase(pass)?;

@@ -21,9 +21,13 @@ jobs:
           path: |
             server/Cargo.lock
             windows-tree.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: rustsec-cli-202612
       - name: Check both dependency lists against the RustSec advisories
         run: |
-          cargo install cargo-audit --locked
+          if ! command -v cargo-audit >/dev/null; then cargo install cargo-audit --locked; fi
           git show HEAD:server/Cargo.lock > previous.lock
           cargo audit --file previous.lock --json > previous.json || test -s previous.json
           cargo audit --file server/Cargo.lock --json > updated.json

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Local};
-use rusqlite::{backup::Progress, Connection, DatabaseName, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}};
 #[cfg(not(feature = "server"))]

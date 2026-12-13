@@ -1413,8 +1413,8 @@ mod exchange_tests {
         stage.seq=2;stage.uid="in-work".into();stage.status=crate::production::StageStatus::Work;
         stage.title="В работе".into();snap.next_seq=3;snap.stages.push(stage);
         source.save_snapshot(&snap).unwrap();
-        let c=source.conn.lock().unwrap();
-        let p=exchange_file::read(&c.serialize(rusqlite::DatabaseName::Main).unwrap(),"").unwrap();
+        let mut c=source.conn.lock().unwrap();
+        let p=exchange_file::read(&c.serialize(rusqlite::MAIN_DB).unwrap(),"").unwrap();
         assert_eq!(verify_repair(&p,&p.parts[0]),(1,2));
     }
 
@@ -1671,8 +1671,8 @@ mod exchange_tests {
         imported.stages[0].uid = "other-local-code".into();
         imported.stages[0].executor = "Новый цех".into();
         source.save_snapshot(&imported).unwrap();
-        let conn = source.conn.lock().unwrap();
-        let raw = conn.serialize(rusqlite::DatabaseName::Main).unwrap();
+        let mut conn = source.conn.lock().unwrap();
+        let raw = conn.serialize(rusqlite::MAIN_DB).unwrap();
         let p = exchange_file::read(&raw, "").unwrap();
         assert_eq!(p.kind, "legacy");
         let mut c = central.conn.lock().unwrap();
