@@ -34,3 +34,31 @@ jobs:
           path: |
             previous.json
             updated.json
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            server/target
+          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-
+            secure-web-${{ runner.os }}-
+      - name: Windows release tests
+        shell: pwsh
+        run: |
+          cargo update --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/stage" -Archive "$env:RUNNER_TEMP/release/ProductionCycle_Browser_Windows_x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release/*.zip
