@@ -54,6 +54,10 @@ async function test(){
   const login=user=>call('network_login',{userId:user.id,pin});
   await login(admin);
   const projects=await call('production_list_projects');
+  const snapshots=()=>Promise.all(projects.map(p=>call('production_load_snapshot_by_id',{projectId:p.projectId})));
+  const original=await snapshots();
+  const stages=original.reduce((n,x)=>n+x.stages.length,0);
+  assert.equal(stages,100);
   const proof=()=>call('audit_verify_log',{projectId:null,adminUserId:admin.id,adminPin:pin});
   const before=await proof();
   assert.equal(before.invalidEvents,0);
@@ -76,11 +80,15 @@ async function test(){
   const after=await proof();
   assert.equal(after.invalidEvents,0);
   assert.equal(after.validEvents,before.validEvents);
-  assert.deepEqual(after.chainHeads,before.chainHeads);
+  // The verifier emits one entry per project from an unordered HashMap.
+  // Sort complete (project, hash) entries, never the events in a chain.
+  assert.deepEqual([...after.chainHeads].sort(),[...before.chainHeads].sort());
   assert.deepEqual(await call('production_list_projects'),projects);
+  assert.deepEqual(await snapshots(),original);
   const exported=await call('exchange_export',{passphrase,pin});
   assert.ok(exported.length>4096);
   assert.notEqual(exported.subarray(0,15).toString(),'SQLite format 3');
+  await assert.rejects(call('exchange_sync_preview',{data:exported.toString('base64'),passphrase}),/строго более нов/);
   const log=fs.readFileSync(path.join(root,'server-data/export-history.jsonl'),'utf8').trim();
   const receipt=JSON.parse(log);
   assert.equal(receipt.actorId,admin.id);assert.equal(receipt.bytes,exported.length);
@@ -95,8 +103,39 @@ async function test(){
   assert.ok(restored);
   assert.equal((await proof()).invalidEvents,0);
   assert.deepEqual(await call('production_list_projects'),projects);
+  assert.deepEqual(await snapshots(),original);
   await call('network_logout');
   await stop();
-  console.log('UPGRADE PASS', JSON.stringify({projects:projects.length,users:users.length,events:before.validEvents,priorBackupRestored:true,configurationAndKeyUnchanged:true,exportPermissions:true}));
+  // Shorter deadlines only for this disposable copy. The production overlay
+  // has already been checked above using the previous release's unchanged config.
+  fs.writeFileSync(configFile,JSON.stringify({...cfg,idleTimeoutSeconds:60,sessionLifetimeSeconds:65}));
+  await start();
+  await login(admin);
+  const adminCookie=cookie;
+  cookie='';
+  const reviewer=users.find(u=>u.role==='reviewer');
+  await login(reviewer);
+  const reviewerCookie=cookie;
+  const poll=async (session,args={})=>{cookie=session;return call('network_status',args)};
+  const startTime=Date.now();
+  let idleExpired=false,activeExtended=false;
+  for(let n=0;n<36;n++){
+    await sleep(2000);
+    const passive=await poll(reviewerCookie);
+    const active=await poll(adminCookie,{inputOwner:admin.id});
+    if(!passive.active && active.active)idleExpired=true;
+    if(active.active&&active.idleRemaining>=57&&active.lifetimeRemaining<35)activeExtended=true;
+    if(!active.active)break;
+  }
+  assert.ok(Date.now()-startTime>=64000);
+  assert.ok(activeExtended && idleExpired);
+  assert.equal((await poll(adminCookie,{inputOwner:admin.id})).active,false);
+  assert.equal((await poll(reviewerCookie,{inputOwner:reviewer.id})).occupied,0);
+  await login(reviewer);
+  assert.equal((await call('network_status')).active,true);
+  await call('network_logout');
+  await stop();
+  console.log('TIMEOUT PASS', JSON.stringify({idleExpired,activeExtended,absoluteExpired:true,reauthenticated:true}));
+  console.log('UPGRADE PASS', JSON.stringify({projects:projects.length,stages,users:users.length,events:before.validEvents,priorBackupRestored:true,configurationAndKeyUnchanged:true,exportPermissions:true}));
 }
 test().catch(error=>{console.error(error);process.exitCode=1}).finally(()=>{if(server&&server.exitCode===null)server.kill()});
