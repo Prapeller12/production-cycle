@@ -46,5 +46,64 @@
     "frontend/styles/user-administration.css": "21cfb541b9c4900c4299d9a061485f6f6c4f1045c8bb6727657954774f98945c",
     "frontend/ui/app.js": "0fb0b51d73f160a6a7dd216835180e784ff0bcdb83d780c759daf03f4b244444"
   },
-  "serverCargoLockSHA256": "7f4eff47cbbd8a2fb9b1407248bca210a075ab963e5fb94b57632c5344f87220"
+  "serverCargoLockSHA256": "7f4eff47cbbd8a2fb9b1407248bca210a075ab963e5fb94b57632c5344f87220",
+  "tests": {
+    "verifiedRun": 49122365788,
+    "verifiedCommit": "f601f253dcac7342b5baf0415c535f9350a5000a",
+    "windowsNode": {
+      "pass": 79,
+      "failed": 0,
+      "skipped": 0
+    },
+    "serverTests": {
+      "pass": 70,
+      "failed": 0,
+      "ignored": 4,
+      "ignoredFixtureGeneratorPassedSeparately": true,
+      "externalDataTestsNotRun": 3
+    },
+    "verifiedFiles": 8,
+    "upgrade": {
+      "projects": 3,
+      "stages": 100,
+      "users": 2,
+      "events": 3,
+      "priorBackupRestored": true,
+      "configurationAndKeyUnchanged": true,
+      "exportPermissions": true
+    },
+    "shortenedTimeoutTest": {
+      "idleExpired": true,
+      "activeExtended": true,
+      "absoluteExpired": true,
+      "reauthenticated": true
+    },
+    "browsers": [
+      "edge",
+      "chrome",
+      "firefox",
+      "yandex"
+    ],
+    "originalUpgradeFailure": "Unordered per-project chain head list compared by index. Verified the same package again with per-project hashes sorted, including a full comparison of all original stage records.",
+    "browserVersions": {
+      "edge": "158.0.4370.61",
+      "chrome": "158.0.8127.108",
+      "firefox": "161.0.1",
+      "yandex": "26.10.3.771"
+    },
+    "edgeGanttPDF": {
+      "A4": {
+        "pages": 4,
+        "chartBarsOrFills": 51,
+        "rows": 51,
+        "nativeEdgePdf": true
+      },
+      "A3": {
+        "pages": 3,
+        "chartBarsOrFills": 51,
+        "rows": 51,
+        "nativeEdgePdf": true
+      }
+    }
+  }
 }

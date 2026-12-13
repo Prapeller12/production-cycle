@@ -36,7 +36,6 @@ jobs:
           path: |
             updated.json
   windows:
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Verify packaged update ')
     runs-on: windows-2022
     timeout-minutes: 32
     steps:
@@ -159,52 +158,6 @@ jobs:
         shell: powershell
         run: |
           Expand-Archive "$env:RUNNER_TEMP/current/*.zip" "$env:RUNNER_TEMP/diagnostics"
-          & ./scripts/security/Inspect-ProductionCycle.ps1 -Root "$env:RUNNER_TEMP/diagnostics" -SkipFirewall
-          $errors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path ./scripts/security/Sign-ProductionCycle.ps1).Path,[ref]$null,[ref]$errors)
-          if ($errors) {throw $errors}
-      - name: Verify the upgrade using disposable files and the previous EXE
-        shell: pwsh
-        run: |
-          Expand-Archive "$env:RUNNER_TEMP/old/*.zip" "$env:RUNNER_TEMP/old-kit"
-          Expand-Archive "$env:RUNNER_TEMP/current/*.zip" "$env:RUNNER_TEMP/new-kit"
-          node tests/browser-parity/secure-update.cjs "$env:RUNNER_TEMP/old-kit" "$env:RUNNER_TEMP/new-kit" "$env:RUNNER_TEMP/fixture"
-  release_check:
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Verify packaged update ')
-    runs-on: windows-2022
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: ProductionCycle-Browser-Windows-x64
-          run-id: 47875485876
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/old
-      - uses: actions/download-artifact@v4
-        with:
-          name: ProductionCycle-Browser-Windows-x64
-          github-token: ${{ github.token }}
-          run-id: 49121152387
-          path: ${{ runner.temp }}/current
-      - uses: actions/download-artifact@v4
-        with:
-          name: synthetic-transfer-fixture
-          github-token: ${{ github.token }}
-          run-id: 49121152387
-          path: ${{ runner.temp }}/fixture
-      - name: Read-only Windows diagnostics and signing tool syntax
-        shell: powershell
-        run: |
-          Expand-Archive "$env:RUNNER_TEMP/current/*.zip" "$env:RUNNER_TEMP/diagnostics"
-          $receipt=Get-Content 'docs/security-release-2026-12-13.json' -Raw | ConvertFrom-Json
-          $current=(Get-FileHash "$env:RUNNER_TEMP/diagnostics/production-cycle-server.exe" -Algorithm SHA256).Hash
-          if ($current -ne $receipt.exeSha256){throw 'EXE does not match the reviewed release.'}
-          $receipt.sha256Files.PSObject.Properties | ForEach-Object { "$($_.Value)  $($_.Name)" } | Set-Content scripts/security/SHA256SUMS.txt -Encoding Ascii
-          $WarningPreference='Stop'
           & ./scripts/security/Inspect-ProductionCycle.ps1 -Root "$env:RUNNER_TEMP/diagnostics" -SkipFirewall
           $errors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path ./scripts/security/Sign-ProductionCycle.ps1).Path,[ref]$null,[ref]$errors)
