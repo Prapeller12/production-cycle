@@ -78,7 +78,9 @@ pub fn request(root: &Path, config: &Config, resource: &str, stop_token: Option<
             Err(_) => vec![CertificateDer::from(fs::read(root.join("server.cer")).map_err(|e| e.to_string())?)],
         };
         for bytes in certificates { roots.add(bytes).map_err(|e| e.to_string())?; }
-        let tls = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e|e.to_string())?
+            .with_root_certificates(roots).with_no_client_auth();
         let public = url::Url::parse(&config.public_url).map_err(|e| e.to_string())?;
         // Generated certificates always include localhost.
         let name = ServerName::try_from(if address.ip().is_loopback() { "localhost" } else { public.host_str().ok_or("Нет имени сервера")? }).map_err(|e| e.to_string())?;

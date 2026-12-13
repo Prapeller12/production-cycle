@@ -8,9 +8,11 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rusqlite::{
     params, params_from_iter,
-    types::{ToSql, ToSqlOutput, Value, ValueRef},
+    types::{ToSql, ValueRef},
     Connection,
 };
+#[cfg(not(feature="server"))]
+use rusqlite::types::{ToSqlOutput, Value};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -57,6 +59,18 @@ impl Cell {
     }
 }
 
+#[cfg(feature="server")]
+impl ToSql for Cell {
+    fn to_sql(&self, out: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        match self {
+            Self::Null => ValueRef::Null,
+            Self::Integer(n) => ValueRef::Integer(*n),
+            Self::Text(s) => ValueRef::Text(s.as_bytes()),
+        }.to_sql(out)
+    }
+}
+
+#[cfg(not(feature="server"))]
 impl ToSql for Cell {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(match self {
