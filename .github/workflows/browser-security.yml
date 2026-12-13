@@ -1,0 +1,36 @@
+name: Browser security verification
+on:
+  push:
+    branches: [browser/security-20261213]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Windows dependencies and record the lockfile
+        run: |
+          cargo update --manifest-path server/Cargo.toml
+          cargo tree --locked --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc > windows-tree.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-snapshot
+          path: |
+            server/Cargo.lock
+            windows-tree.txt
+      - name: Check both dependency lists against the RustSec advisories
+        run: |
+          cargo install cargo-audit --locked
+          git show HEAD:server/Cargo.lock > previous.lock
+          cargo audit --file previous.lock --json > previous.json || test -s previous.json
+          cargo audit --file server/Cargo.lock --json > updated.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustsec-reports
+          path: |
+            previous.json
+            updated.json

@@ -71,17 +71,18 @@ pub fn request(root: &Path, config: &Config, resource: &str, stop_token: Option<
     let host = if address.is_ipv4() { format!("127.0.0.1:{}", address.port()) } else { format!("[::1]:{}", address.port()) };
     let message = if let Some(token) = stop_token { format!("POST {resource} HTTP/1.1\r\nHost: {host}\r\nX-Production-Control: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") } else { format!("GET {resource} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n") };
     if config.tls {
+        use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
         let mut roots = rustls::RootCertStore::empty();
         let certificates = match fs::read(config::inside(root, &config.certificate)?) {
-            Ok(bytes) => rustls_pemfile::certs(&mut BufReader::new(bytes.as_slice())).map_err(|e| e.to_string())?,
-            Err(_) => vec![fs::read(root.join("server.cer")).map_err(|e| e.to_string())?],
+            Ok(bytes) => CertificateDer::pem_slice_iter(&bytes).collect::<Result<Vec<_>, _>>().map_err(|e|e.to_string())?,
+            Err(_) => vec![CertificateDer::from(fs::read(root.join("server.cer")).map_err(|e| e.to_string())?)],
         };
-        for bytes in certificates { roots.add(&rustls::Certificate(bytes)).map_err(|e| e.to_string())?; }
-        let tls = rustls::ClientConfig::builder().with_safe_defaults().with_root_certificates(roots).with_no_client_auth();
+        for bytes in certificates { roots.add(bytes).map_err(|e| e.to_string())?; }
+        let tls = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
         let public = url::Url::parse(&config.public_url).map_err(|e| e.to_string())?;
-        // rustls 0.20 validates DNS SANs; generated certificates always include localhost.
-        let name = rustls::ServerName::try_from(if address.ip().is_loopback() { "localhost" } else { public.host_str().ok_or("Нет имени сервера")? }).map_err(|e| e.to_string())?;
-        let session = rustls::ClientConnection::new(Arc::new(tls), name).map_err(|e| e.to_string())?;
+        // Generated certificates always include localhost.
+        let name = ServerName::try_from(if address.ip().is_loopback() { "localhost" } else { public.host_str().ok_or("Нет имени сервера")? }).map_err(|e| e.to_string())?;
+        let session = rustls::ClientConnection::new(Arc::new(tls), name.to_owned()).map_err(|e| e.to_string())?;
         exchange(rustls::StreamOwned::new(session, stream), &message)
     } else { exchange(stream, &message) }
 }

@@ -9,7 +9,7 @@ server = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 rusqlite = { version = "0.32", features = ["backup", "bundled-sqlcipher-vendored-openssl", "serialize", "limits"] }
 thiserror = "2"
@@ -23,13 +23,12 @@ zeroize = "1"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 fs2 = "0.4"
-tiny_http = { version = "0.12", features = ["ssl-rustls"] }
+tiny_http = { version = "0.12", features = ["ssl-openssl"] }
 rcgen = "0.13"
 time = "0.3"
-url = "2"
-rustls = "0.20.9"
-rustls-pemfile = "0.2.1"
-calamine = { version = "=0.38.0", features = ["chrono"] }
+url = "2.5.9"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+calamine = { version = "0.39", features = ["chrono"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
