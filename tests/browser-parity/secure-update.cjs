@@ -1,0 +1,102 @@
+'use strict';
+// Self-contained upgrade on a temporary local folder with the synthetic QA database.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {spawn,execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
+const {setTimeout:sleep}=require('node:timers/promises');
+const [oldKit,kit,fixtures]=process.argv.slice(2);
+const work=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pc-upgrade-'));
+const root=path.join(work,'application');
+const exe=path.join(root,'production-cycle-server.exe');
+const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const configFile=path.join(root,'config/server.json'),key=path.join(root,'server-data/vault-key.dpapi');
+const pin='837492',passphrase='Synthetic file transfer 729418';
+let server,origin,cookie='';
+async function start(){
+  cookie='';
+  server=spawn(exe,['--root',root,'--serve'],{stdio:'ignore'});
+  for(let n=0;n<100;n++){
+    if(server.exitCode!==null)throw Error('Local test server stopped unexpectedly');
+    try{if((await fetch(origin+'/health')).ok)return}catch{}
+    await sleep(200);
+  }
+  throw Error('Local test server not ready');
+}
+async function stop(){
+  if(!server||server.exitCode!==null)return;
+  execFileSync(exe,['--root',root,'--stop'],{timeout:15000});
+  for(let n=0;n<100&&server.exitCode===null;n++)await sleep(100);
+  assert.notEqual(server.exitCode,null);
+}
+async function call(command,args={}){
+  const download=command==='exchange_export';
+  const route=download?'download':command.startsWith('exchange_')?'exchange':'invoke';
+  const r=await fetch(origin+'/api/'+route,{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json','X-Production-Request':'1'},body:JSON.stringify(download?args:{command,args})});
+  if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+  if(download&&r.ok)return Buffer.from(await r.arrayBuffer());
+  const body=await r.json();
+  if(!r.ok||!body.ok)throw Error(command+' '+r.status+' '+body.error);
+  return body.result;
+}
+async function test(){
+  fs.cpSync(oldKit,root,{recursive:true});
+  assert.equal(digest(exe),'585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32');
+  const cfg=JSON.parse(fs.readFileSync(configFile,'utf8'));
+  assert.equal(cfg.listen,'127.0.0.1:8080');origin=cfg.publicUrl;
+  const settingsHash=digest(configFile);
+  await start();
+  await call('network_login',{userId:null,pin:''});
+  const payload={passphrase:'',data:fs.readFileSync(path.join(fixtures,'desktop.db')).toString('base64')};
+  const plan=await call('exchange_bootstrap_preview',payload);
+  await call('exchange_bootstrap_commit',{...payload,adminId:plan.admins[0].id,trust:true,token:plan.token,pin});
+  await call('network_logout');
+  const users=await call('audit_list_users'),admin=users.find(u=>u.role==='admin');
+  const login=user=>call('network_login',{userId:user.id,pin});
+  await login(admin);
+  const projects=await call('production_list_projects');
+  const proof=()=>call('audit_verify_log',{projectId:null,adminUserId:admin.id,adminPin:pin});
+  const before=await proof();
+  assert.equal(before.invalidEvents,0);
+  assert.ok(before.validEvents>0);
+  const backup=await call('backup_create',{adminUserId:admin.id,adminPin:pin});
+  assert.ok(backup.valid);
+  await stop();
+  const keyHash=digest(key);
+  const files=JSON.parse(fs.readFileSync('scripts/browser/security-files.json','utf8'));
+  for(const name of files){
+    assert.ok(name==='BUILD.txt'||name==='production-cycle-server.exe'||/^frontend\/[a-zA-Z0-9_./-]+$/.test(name));
+    assert.ok(!name.includes('..'));
+    fs.copyFileSync(path.join(kit,name),path.join(root,name));
+  }
+  await start();
+  assert.equal(digest(configFile),settingsHash);
+  assert.equal(digest(key),keyHash);
+  assert.deepEqual(await call('audit_list_users'),users);
+  await login(admin);
+  const after=await proof();
+  assert.equal(after.invalidEvents,0);
+  assert.equal(after.validEvents,before.validEvents);
+  assert.deepEqual(after.chainHeads,before.chainHeads);
+  assert.deepEqual(await call('production_list_projects'),projects);
+  const exported=await call('exchange_export',{passphrase,pin});
+  assert.ok(exported.length>4096);
+  assert.notEqual(exported.subarray(0,15).toString(),'SQLite format 3');
+  const log=fs.readFileSync(path.join(root,'server-data/export-history.jsonl'),'utf8').trim();
+  const receipt=JSON.parse(log);
+  assert.equal(receipt.actorId,admin.id);assert.equal(receipt.bytes,exported.length);
+  assert.ok(!log.includes(passphrase));assert.ok(!('pin' in receipt));
+  const pm=await call('audit_create_user',{input:{displayName:'Учебный руководитель',role:'project_manager',pin,adminUserId:admin.id,adminPin:pin}});
+  await call('network_logout');
+  await login(pm);
+  await assert.rejects(call('exchange_export',{passphrase,pin}),/администратор/);
+  await call('network_logout');
+  await login(admin);
+  const restored=await call('backup_restore',{fileName:backup.fileName,expectedCreatedAt:backup.createdAt,adminUserId:admin.id,adminPin:pin});
+  assert.ok(restored);
+  assert.equal((await proof()).invalidEvents,0);
+  assert.deepEqual(await call('production_list_projects'),projects);
+  await call('network_logout');
+  await stop();
+  console.log('UPGRADE PASS', JSON.stringify({projects:projects.length,users:users.length,events:before.validEvents,priorBackupRestored:true,configurationAndKeyUnchanged:true,exportPermissions:true}));
+}
+test().catch(error=>{console.error(error);process.exitCode=1}).finally(()=>{if(server&&server.exitCode===null)server.kill()});

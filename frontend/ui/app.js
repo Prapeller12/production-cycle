@@ -198,6 +198,7 @@ async function printPdfReport(){const v=await showValidation();if(v.errors.lengt
 function canExportForRegistry(){return (window.ProductionServer||window.ProductionDesktop)?networkSessionRole==='admin':Boolean(adminSession&&adminSession.role==='admin')}
 function updateUserActions(){
  $('exportBtn').hidden=!canExportForRegistry();
+ if(window.ProductionServer)$('importBtn').hidden=!networkSessionActive || networkSessionRole!=='admin';
  $('personalPinBtn').hidden=!B.native()||!networkSessionActive||!networkSessionUserId;
  $('auditBtn').hidden=Boolean(B.native()&&networkSessionRole!=='admin');
 }
@@ -467,7 +468,7 @@ async function updateImportPreview(){
  try{const candidate=await B.importExcel(file);if(epoch!==networkEpoch||file!==importFile||version!==importReadVersion)return;importCandidate=candidate;$('confirmImportBtn').disabled=false;$('importValidation').innerHTML=`<div class="notice ok"><b>Проверка пройдена.</b> Этапов: ${candidate.rows.length}.<br>${candidate.warnings.map(escapeHtml).join('<br>')}</div>`;renderExcelImportPreview(candidate)
  }catch(error){if(epoch!==networkEpoch||version!==importReadVersion)return;$('importValidation').innerHTML=`<div class="notice err"><b>Импорт невозможен:</b> ${escapeHtml(error.message||error)}</div>`;$('importPreview').textContent='Исправьте файл и выберите его повторно.'}
 }
-function openImport(){if(B.native()){openModal("exchangeDbModal");window.ProductionDbExchange.open(false,networkSessionRole);return;}importFile=null;importReadVersion++;importCandidate=null;$('importExcelFile').value='';$('importExcelName').textContent='Выберите файл .xlsx';$('confirmImportBtn').disabled=true;$('importValidation').innerHTML='';$('importPreview').textContent='Выберите файл Excel для проверки.';openModal('importModal')}
+function openImport(){if(window.ProductionServer&&networkSessionRole!=='admin'){message('err','Обмен полной базой доступен только администратору.');return}if(B.native()){openModal("exchangeDbModal");window.ProductionDbExchange.open(false,networkSessionRole);return;}importFile=null;importReadVersion++;importCandidate=null;$('importExcelFile').value='';$('importExcelName').textContent='Выберите файл .xlsx';$('confirmImportBtn').disabled=true;$('importValidation').innerHTML='';$('importPreview').textContent='Выберите файл Excel для проверки.';openModal('importModal')}
 
 async function confirmImport(){
  if(!importCandidate)return;const candidate=importCandidate.state;
@@ -575,7 +576,54 @@ function clearProjectWorkspace(){
  state=emptyProject();savedSnapshot=null;persistedStatuses=new Map();lastNetworkDraftFingerprint='';
  syncForm();render();
 }
+let lastInputOwner=null,sessionDeadline=0,deadlineTimer=null,deadlineWarned=false;
+if(window.ProductionServer){
+ for(const type of ['pointerdown','keydown','input','wheel','touchstart']){
+  window.addEventListener(type,event=>{
+   if(event.isTrusted && !document.hidden && networkSessionActive && networkSessionUserId)lastInputOwner=networkSessionUserId;
+  },{capture:true,passive:true});
+ }
+ document.addEventListener('visibilitychange',()=>{
+   if(!document.hidden){checkScreenDeadline();void pollNetworkSession()}
+ });
+}
+function clearSessionWarnings(){
+ clearTimeout(deadlineTimer);sessionDeadline=0;lastInputOwner=null;deadlineWarned=false;
+ $('sessionTimeoutNotice').hidden=true;$('pinLimitNotice').hidden=true;
+}
+function checkScreenDeadline(){
+ if(!sessionDeadline||!networkSessionActive||!networkSessionUserId||networkTransition)return;
+ if(Date.now()<sessionDeadline)return;
+ // Redact the workspace even when a pending request has lost its connection.
+ interruptBrowserSession();
+ $('networkLoginModal').classList.add('open');
+ $('networkLoginStatus').textContent='Время сеанса истекло. Повторите вход под своим профилем.';
+ void initializeNetworkMode();
+}
+function updateSessionWarnings(status){
+ if(!window.ProductionServer||!networkSessionActive||status.userId!==networkSessionUserId||!status.userId)return;
+ const limits=status.pinLimits,notice=$('pinLimitNotice');
+ notice.hidden=status.role!=='admin'||!(limits?.profiles||limits?.addresses);
+ notice.textContent=notice.hidden?'':('Временно ограничена проверка PIN. Профилей — '+limits.profiles+', сетевых адресов — '+limits.addresses+'. Проверьте причину повторных отказов.');
+ if(!Number.isFinite(status.idleRemaining)||!Number.isFinite(status.lifetimeRemaining))return;
+ const remaining=Math.min(status.idleRemaining,status.lifetimeRemaining);
+ const warn=$('sessionTimeoutNotice');
+ warn.hidden=remaining>60;
+ if(!warn.hidden){
+  warn.textContent='До завершения сеанса '+remaining+' с. '+(status.lifetimeRemaining<=60?'Сохраните проект и войдите повторно.':'Для продолжения нажмите клавишу или щёлкните в рабочей области.');
+  if(!deadlineWarned)void flushNetworkDraft(true);
+ }
+ deadlineWarned=!warn.hidden;
+ clearTimeout(deadlineTimer);sessionDeadline=Date.now()+(remaining+1)*1000;
+ deadlineTimer=setTimeout(checkScreenDeadline,(remaining+1)*1000);
+}
+function interruptBrowserSession(){
+ interruptedWorkspace={ownerId:networkSessionUserId,state,savedSnapshot,persistedStatuses};
+ networkEpoch++;networkSessionActive=false;clearTimeout(networkDraftTimer);
+ clearNetworkIdentity();clearProjectWorkspace();lockNetworkWorkspace(true);
+}
 function clearNetworkIdentity(){
+ clearSessionWarnings();
  updateAuditPresence([]);
  showSessionEnterprise(null);
  projectCatalog.clear();
@@ -601,18 +649,17 @@ async function flushNetworkDraft(force){
 }
 async function pollNetworkSession(){
  if(!networkMode||networkTransition||networkEvictionStarted||networkPollPending)return;
- const epoch=networkEpoch,pending=B.networkStatus();networkPollPending=pending;
+ const inputOwner=lastInputOwner;lastInputOwner=null;
+ const epoch=networkEpoch,pending=B.networkStatus(inputOwner);networkPollPending=pending;
  try{const status=await pending;if(epoch!==networkEpoch)return;
   if(window.ProductionServer&&networkSessionActive&&networkSessionUserId!==null&&(!status.active||status.userId!==networkSessionUserId)){
-   const ownerId=networkSessionUserId;
-   interruptedWorkspace={ownerId,state,savedSnapshot,persistedStatuses};
-   networkEpoch++;networkSessionActive=false;clearTimeout(networkDraftTimer);
-   clearNetworkIdentity();clearProjectWorkspace();lockNetworkWorkspace(true);
+   interruptBrowserSession();
    if(status.active&&status.userId){activateNetworkSession(status);return}
    await initializeNetworkMode();
    if(!networkSessionActive&&!$('networkLoginBtn').disabled)$('networkLoginStatus').textContent='Сеанс завершён. Войдите под своим профилем, чтобы продолжить работу.';
    return;
   }
+  updateSessionWarnings(status);
   updateAuditPresence(status.active && status.role==='admin' && status.userId===networkSessionUserId && Array.isArray(status.onlineUserIds)?status.onlineUserIds:[]);
   updateNetworkState(status);
   if(networkSessionActive&&!status.active){networkEpoch++;networkSessionActive=false;clearNetworkIdentity();clearTimeout(networkDraftTimer);lockNetworkWorkspace(true);$('networkLoginPin').value='';$('networkLoginModal').classList.add('open');$('networkLoginStatus').className='network-login-status error';$('networkLoginStatus').textContent='Сеанс завершён. Войдите повторно. Несохранённый проект остаётся в этом окне.';return}
@@ -622,6 +669,7 @@ async function pollNetworkSession(){
  finally{if(networkPollPending===pending)networkPollPending=null;networkEvictionStarted=false}
 }
 function activateNetworkSession(status,showOnboarding=true){
+ clearSessionWarnings();
  if(interruptedWorkspace){
    if(interruptedWorkspace.ownerId===status.userId){
      ({state,savedSnapshot,persistedStatuses}=interruptedWorkspace);syncForm();render();

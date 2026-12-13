@@ -520,6 +520,9 @@ fn authenticate(
             RoleRequirement::Admin => "Для этой операции требуется профиль администратора.",
         }.into());
     }
+    #[cfg(feature = "server")]
+    let signing_key = crate::pin_limit::verify(user.id, || decrypt_signing_key(&user, pin))?;
+    #[cfg(not(feature = "server"))]
     let signing_key = decrypt_signing_key(&user, pin)?;
     Ok((user, signing_key))
 }

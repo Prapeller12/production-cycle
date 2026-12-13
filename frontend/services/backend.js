@@ -122,9 +122,9 @@
     if(!native())throw Error('Восстановление доступно только в Windows-приложении.');
     return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin,expectedCreatedAt});
   }
-  async function networkStatus(){
+  async function networkStatus(inputOwner=null){
     if(!native())return {enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
-    const result=await invoke('network_status');
+    const result=await invoke('network_status',window.ProductionServer && Number.isSafeInteger(inputOwner)?{inputOwner}:{});
     return result&&typeof result.enabled==='boolean'?result:{enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
   }
   async function networkLogin(userId,pin){

@@ -2,7 +2,7 @@ use crate::{audit::{AuditUserSummary, CreateAuditUserInput}, config::{self, Conf
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}}, time::{Duration, Instant}};
+use std::{fs, io::{Read, Write}, path::{Component, Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}}, time::Duration};
 use tiny_http::{Header, Method, Request, Response, Server, SslConfig, StatusCode};
 
 const MAX_BODY: u64 = 32 * 1024 * 1024;
@@ -21,7 +21,7 @@ pub struct App {
     backups: crate::backup_schedule::BackupSchedule,
     sessions: Sessions,
     data: PathBuf,
-    failed: HashMap<String, (Instant, usize)>,
+    limits: crate::pin_limit::Limits,
 }
 struct Reply { value: Value, cookie: Option<String> }
 fn value<T: serde::Serialize>(value: T) -> Result<Reply, String> { Ok(Reply { value: serde_json::to_value(value).map_err(|e|e.to_string())?, cookie: None }) }
@@ -35,7 +35,10 @@ impl App {
         let backups=crate::backup_schedule::BackupSchedule::start(Arc::clone(&db))?;
         let preferences=crate::statistics_preferences::StatisticsPreferences::from_folders(data.join("preferences"),Ok(data.join("recovery/statistics-preferences")),!config.offline_workstation);
         let maximum=if config.offline_workstation{1}else{config.max_clients};
-        Ok(Self{db,backups,sessions:Sessions::new(maximum,Duration::from_secs(config.session_timeout_seconds)),data,failed:HashMap::new(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
+        Ok(Self{db,backups,sessions:Sessions::with_limits(maximum,
+            Duration::from_secs(config.session_timeout_seconds),
+            Duration::from_secs(config.idle_timeout_seconds),
+            Duration::from_secs(config.session_lifetime_seconds)),data,limits:Default::default(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
     }
     fn signed_user(&mut self, token: &str) -> Result<AuditUserSummary, String> {
         let old=self.sessions.user(token)?.ok_or("Сначала создайте администратора программы.")?;
@@ -46,6 +49,9 @@ impl App {
         if command.starts_with("exchange_") {return self.exchange(command,&args,token,local);}
         match command {
             "network_status" => {
+                if let Some(owner)=args.get("inputOwner").and_then(Value::as_i64) {
+                    self.sessions.input(token,owner);
+                }
                 let mut status=self.sessions.status(token);
                 if status["active"]==true {
                     let users=self.db.list_audit_users()?;
@@ -53,6 +59,8 @@ impl App {
                         Some(old)=>{
                             if let Some(user)=users.iter().find(|u|u.id==old.id && u.active && u.key_fingerprint==old.key_fingerprint && u.role==old.role){
                                 if user.role == "admin" {
+                                    let (profiles,addresses)=self.limits.summary();
+                                    status["pinLimits"]=json!({"profiles":profiles,"addresses":addresses});
                                     status["onlineUserIds"] = json!(self.sessions.online_user_ids(&users));
                                 }
                                 status["enterprise"]=json!(user.enterprise);
@@ -279,9 +287,10 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         if request.as_reader().take(limit+1).read_to_end(&mut bytes).is_err()||bytes.len()as u64>limit {error(request,413,"Не удалось прочитать запрос в допустимом размере.");return;}
         let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер временно недоступен.");return}};
         let Some(app)=state.app.as_mut()else{error(request,423,"Хранилище требует разблокировки на сервере.");return;};
-        let remote=request.remote_addr().map(|a|a.ip().to_string()).unwrap_or_default();
-        app.failed.retain(|_,(time,_)|time.elapsed()<Duration::from_secs(60));
-        if !logout && app.failed.get(&remote).is_some_and(|(_,n)|*n>=5){error(request,429,"Слишком много неверных ПИН. Повторите через минуту.");return;}
+        let Some(peer)=request.remote_addr().map(|addr|addr.ip().to_canonical()) else {
+            error(request,400,"Не определён адрес клиента."); return;
+        };
+        let pin_scope=app.limits.enter(peer);
         if download {
             let parsed=serde_json::from_slice::<Value>(&bytes);
             let result=parsed.map_err(|_|"Неверный запрос скачивания.".to_string()).and_then(|args|app.download(&args,&token));
@@ -295,7 +304,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
                     let _=request.respond(r);
                     drop(directory);
                 }
-                Err(e)=>{if e.contains("PIN"){app.failed.entry(remote).or_insert((Instant::now(),0)).1+=1;}error(request,400,&e)}
+                Err(e)=>error(request,if pin_scope.throttled(){429}else{400},&e)
             }
             return;
         }
@@ -303,9 +312,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
             let input:Invocation=match serde_json::from_slice(&bytes){Ok(v)=>v,Err(_)=>{error(request,400,"Некорректный JSON запроса.");return;}};
             drop(bytes);
             if exchange && !input.command.starts_with("exchange_"){error(request,403,"Метод не разрешён.");return;}
-            let result=app.invoke(&input.command,input.args,&token,local);
-            if result.as_ref().err().map(|e|e.contains("PIN")||e.contains("ключ подписи")).unwrap_or(false){let e=app.failed.entry(remote).or_insert((Instant::now(),0));e.1+=1;}
-            result
+            app.invoke(&input.command,input.args,&token,local)
         };
         drop(state);
         match result{
@@ -314,7 +321,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
                 if let Some(cookie)=reply.cookie{let secure=if config.tls{"; Secure"}else{""};let expiry=if cookie.is_empty(){"; Max-Age=0"}else{""};let value=format!("{cookie_name}={cookie}; Path=/api; HttpOnly; SameSite=Strict{secure}{expiry}");if let Ok(h)=Header::from_bytes("Set-Cookie",value){r.add_header(h);}}
                 let _=request.respond(r);
             }
-            Err(message)=>error(request,400,&message),
+            Err(message)=>error(request,if pin_scope.throttled(){429}else{400},&message),
         }
         return;
     }

@@ -1,0 +1,10 @@
+[
+  "BUILD.txt",
+  "production-cycle-server.exe",
+  "frontend/browser.html",
+  "frontend/browser-app.js",
+  "frontend/index.html",
+  "frontend/services/backend.js",
+  "frontend/styles/user-administration.css",
+  "frontend/ui/app.js"
+]

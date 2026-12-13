@@ -2,6 +2,9 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions}, path::{Component, Path, PathBuf}, time::Duration};
 
+fn default_idle() -> u64 { 15 * 60 }
+fn default_lifetime() -> u64 { 8 * 60 * 60 }
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
@@ -13,6 +16,10 @@ pub struct Config {
     pub data_directory: String,
     pub max_clients: usize,
     pub session_timeout_seconds: u64,
+    #[serde(default = "default_idle")]
+    pub idle_timeout_seconds: u64,
+    #[serde(default = "default_lifetime")]
+    pub session_lifetime_seconds: u64,
     #[serde(default)]
     pub allow_insecure_lan: bool,
     #[serde(default)]
@@ -79,6 +86,10 @@ impl Config {
         if !(1..=15).contains(&self.max_clients) || !(30..=3600).contains(&self.session_timeout_seconds) {
             return Err("maxClients должен быть от 1 до 15, sessionTimeoutSeconds — от 30 до 3600.".into());
         }
+        if !(60..=3600).contains(&self.idle_timeout_seconds)
+            || !(self.idle_timeout_seconds..=86400).contains(&self.session_lifetime_seconds) {
+            return Err("Проверьте время бездействия (60–3600 секунд) и срок сеанса (от времени бездействия до 86400 секунд).".into());
+        }
         Ok(())
     }
     pub fn prepare_tls(&self, root: &Path) -> Result<(), String> {
@@ -116,5 +127,21 @@ impl Config {
         fs::write(root.join("server.cer"), generated.der()).map_err(|e| e.to_string())?;
         println!("Создан сертификат server.cer. Для штатного HTTPS установите доверие к нему на клиентских ПК либо используйте сертификат вашей организации.");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod session_policy {
+    use super::*;
+    #[test]
+    fn old_config_gets_finite_idle_and_lifetime_limits() {
+        let mut cfg:Config=serde_json::from_str(include_str!("../../config/server.json")).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!((cfg.idle_timeout_seconds,cfg.session_lifetime_seconds),(900,28800));
+        cfg.session_lifetime_seconds=100;
+        assert!(cfg.validate().is_err());
+        cfg.session_lifetime_seconds=28800;
+        cfg.idle_timeout_seconds=0;
+        assert!(cfg.validate().is_err());
     }
 }

@@ -2,6 +2,7 @@
 
 mod config;
 mod sessions;
+mod pin_limit;
 mod split_store;
 mod project_sync;
 mod backup_schedule;

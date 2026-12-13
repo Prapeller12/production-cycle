@@ -37,13 +37,28 @@ impl App {
         }
     }
     pub(super) fn download(&mut self, args:&Value, token:&str)->Result<(std::fs::File,String,tempfile::TempDir),String>{
-        let session=LocalSession::new(Some(self.signed_user(token)?));
+        let actor=self.signed_user(token)?;
+        if actor.role!="admin" {
+            return Err("Полную базу может скачать только администратор.".into());
+        }
+        let actor_id=actor.id;
+        let session=LocalSession::new(Some(actor));
         let directory=tempfile::tempdir_in(&self.data).map_err(|e|e.to_string())?;
         let paths=crate::infrastructure::portable::Paths{exports:directory.path().to_owned()};
         let name=exchange::exchange_export(arg(args,"pin")?,arg(args,"passphrase")?,&self.db,&session,&self.mode,&paths)?;
         let path=std::path::Path::new(&name);
         let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
         let name=path.file_name().and_then(|v|v.to_str()).ok_or("Нет имени файла")?.to_owned();
+        // This records preparation for release, not completion of a browser download.
+        // Never log a passphrase or a PIN. Fail closed if writing the receipt fails.
+        use std::io::Write;
+        let record=serde_json::json!({"at":chrono::Utc::now().to_rfc3339(),"actorId":actor_id,
+            "event":"full_export_prepared","bytes":file.metadata().map_err(|e|e.to_string())?.len()});
+        let mut history=std::fs::OpenOptions::new().create(true).append(true)
+            .open(self.data.join("export-history.jsonl"))
+            .map_err(|_|"Не удалось открыть журнал выдачи базы.".to_string())?;
+        writeln!(history,"{record}").and_then(|_|history.sync_data())
+            .map_err(|_|"Не удалось зарегистрировать выдачу базы.".to_string())?;
         Ok((file,name,directory))
     }
     pub(super) fn stats(&self, command:&str, args:&Value, current:&AuditUserSummary, cookie:&str)->Result<Reply,String>{

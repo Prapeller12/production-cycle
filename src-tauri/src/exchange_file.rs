@@ -160,6 +160,9 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
     };
     c.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")
         .map_err(err)?;
+    #[cfg(feature="server")]
+    c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, MAX as i32).map_err(err)?;
+    #[cfg(not(feature="server"))]
     c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, MAX as i32);
     let health: String = c
         .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))

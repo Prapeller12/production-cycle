@@ -209,6 +209,10 @@ pub fn exchange_export(
     let user = session_guard
         .as_ref()
         .ok_or("Войдите под своим профилем.")?;
+    #[cfg(feature = "server")]
+    if user.role != "admin" || !user.active || user.deleted {
+        return Err("Полную базу может скачать только администратор.".into());
+    }
     let kind=if network.enabled(){"receipt"}else{"changes"};
     crate::vault::validate_phrase(&passphrase)?;
     let (p, sig) = network.with_write(&db, || {

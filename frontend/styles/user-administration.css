@@ -41,3 +41,11 @@
 
 .audit-user.audit-user-online .audit-online-badge{display:inline-flex;align-items:center;color:#10492a;background:#c7ebd3;border:1px solid #44805a;border-radius:14px;padding:2px 8px}
 @media(forced-colors:active){.audit-user.audit-user-online{border-inline-start:4px solid Highlight}.audit-user.audit-user-online .audit-online-badge{border:1px solid CanvasText}.audit-online-badge::before{background:Highlight;forced-color-adjust:none}}
+
+#sessionTimeoutNotice:not([hidden]){
+  position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:20000;
+  max-width:min(90vw,540px);width:max-content;padding:12px 18px;font-size:15px;
+  line-height:1.45;border:1px solid #ba711e;border-radius:12px;
+  color:#633408;background:#fff2da;box-shadow:0 6px 24px #301c0e18;pointer-events:none
+}
+@media print{#sessionTimeoutNotice,#pinLimitNotice{display:none!important}}

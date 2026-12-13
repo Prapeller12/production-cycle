@@ -8,17 +8,38 @@ pub struct Session {
     pub user: Option<AuditUserSummary>,
     pub started: Instant,
     pub seen: Instant,
+    input: Instant,
     pub eviction: bool,
     pub admin_authorized: bool,
 }
 pub struct Sessions {
     entries: HashMap<String, Session>,
     timeout: Duration,
+    idle: Duration,
+    lifetime: Duration,
     pub maximum: usize,
 }
 impl Sessions {
-    pub fn new(maximum: usize, timeout: Duration) -> Self { Self { entries: HashMap::new(), timeout, maximum } }
-    pub fn expire(&mut self, now: Instant) { self.entries.retain(|_, s| now.duration_since(s.seen) < self.timeout); }
+    #[cfg(test)]
+    pub fn new(maximum: usize, timeout: Duration) -> Self {
+        Self::with_limits(maximum,timeout,Duration::from_secs(900),Duration::from_secs(28800))
+    }
+    pub fn with_limits(maximum: usize, timeout: Duration, idle: Duration, lifetime: Duration) -> Self {
+        Self { entries: HashMap::new(), timeout, idle, lifetime, maximum }
+    }
+    pub fn expire(&mut self, now: Instant) {
+        self.entries.retain(|_, s| now.saturating_duration_since(s.seen) < self.timeout
+            && now.saturating_duration_since(s.input) < self.idle
+            && now.saturating_duration_since(s.started) < self.lifetime);
+    }
+    // A timed-out session must not be revived by input arriving after the deadline.
+    pub fn input(&mut self, token:&str, owner:i64) {
+        let now=Instant::now();
+        self.expire(now);
+        if let Some(s)=self.entries.get_mut(token) {
+            if s.user.as_ref().is_some_and(|u|u.id==owner) {s.input=now;}
+        }
+    }
     pub fn user(&mut self, token: &str) -> Result<Option<AuditUserSummary>, String> {
         self.expire(Instant::now());
         let s = self.entries.get_mut(token).ok_or("Сеанс завершён. Войдите повторно.")?;
@@ -29,7 +50,9 @@ impl Sessions {
         let count = self.entries.len();
         if let Some(s) = self.entries.get_mut(token) {
             s.seen = Instant::now();
-            json!({"enabled":true,"active":true,"occupied":count,"maximum":self.maximum,"evictionRequested":s.eviction,
+            let idle=self.idle.saturating_sub(s.seen.saturating_duration_since(s.input)).as_secs();
+            let lifetime=self.lifetime.saturating_sub(s.seen.saturating_duration_since(s.started)).as_secs();
+            json!({"enabled":true,"active":true,"idleRemaining":idle,"lifetimeRemaining":lifetime,"occupied":count,"maximum":self.maximum,"evictionRequested":s.eviction,
                 "userId":s.user.as_ref().map(|u|u.id),"displayName":s.user.as_ref().map(|u|u.display_name.clone()).unwrap_or("Первичная настройка".into()),
                 "role":s.user.as_ref().map(|u|u.role.clone()),"sessionId":null})
         } else { json!({"enabled":true,"active":false,"occupied":count,"maximum":self.maximum,"evictionRequested":false}) }
@@ -66,7 +89,7 @@ impl Sessions {
         let mut bytes = [0u8; 32]; OsRng.fill_bytes(&mut bytes);
         let token = URL_SAFE_NO_PAD.encode(bytes);
         let admin_authorized = user.as_ref().map(|u|u.role.as_str()) == Some("admin");
-        self.entries.insert(token.clone(), Session { user, started: Instant::now(), seen: Instant::now(), eviction: false, admin_authorized });
+        self.entries.insert(token.clone(), Session { user, started: Instant::now(), seen: Instant::now(), input: Instant::now(), eviction: false, admin_authorized });
         Ok((json!({"state":"active","occupied":self.entries.len(),"maximum":self.maximum}), Some(token)))
     }
     pub fn bind(&mut self, token: &str, user: AuditUserSummary) -> Result<(), String> {
@@ -108,6 +131,25 @@ impl Sessions {
         assert!(sessions.online_user_ids(&peers).is_empty());
     }
 
+    #[test]
+    fn background_polls_do_not_extend_idle_or_absolute_lifetime() {
+        let mut s=Sessions::new(15,Duration::from_secs(120));
+        let id=s.login("",Some(user(7,"reviewer"))).unwrap().1.unwrap();
+        s.entries.get_mut(&id).unwrap().input=Instant::now()-Duration::from_secs(890);
+        assert!(s.status(&id)["idleRemaining"].as_u64().unwrap()<=10);
+        s.input(&id,9);
+        assert!(s.status(&id)["idleRemaining"].as_u64().unwrap()<=10);
+        s.input(&id,7);
+        assert!(s.status(&id)["idleRemaining"].as_u64().unwrap()>850);
+        s.entries.get_mut(&id).unwrap().input=Instant::now()-Duration::from_secs(901);
+        s.input(&id,7);
+        assert_eq!(s.status(&id)["active"],false);
+        assert_eq!(s.status(&id)["occupied"],0);
+        let id=s.login("",Some(user(7,"reviewer"))).unwrap().1.unwrap();
+        s.entries.get_mut(&id).unwrap().started=Instant::now()-Duration::from_secs(28801);
+        s.input(&id,7);
+        assert!(s.user(&id).is_err());
+    }
     #[test] fn admission_eviction_expiry_and_identity_are_server_owned() {
         let mut s = Sessions::new(3,Duration::from_secs(30));
         let (_,a)=s.login("",Some(user(1,"reviewer"))).unwrap();let a=a.unwrap();

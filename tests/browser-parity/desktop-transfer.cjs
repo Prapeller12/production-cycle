@@ -42,6 +42,7 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await fill(page,'#networkLoginPin','837492');
   await click(page,'#networkLoginBtn');
   await page.waitForSelector('#personalPinBtn',{visible:true});
+  await page.waitForSelector('#importBtn:not([hidden])');
   const [fixtureProject]=await call(page,'production_list_projects');
   const scratch=await call(page,'production_load_snapshot_by_id',{projectId:fixtureProject.projectId});
   scratch.databaseId=null;
@@ -92,6 +93,11 @@ async function verifyTransfer({page, name, url, temp, root, proof, fill, click, 
   await click(page,'#networkLoginBtn');
   await page.waitForSelector('#personalPinBtn',{visible:true});
   await page.waitForFunction(()=>document.querySelector('#sessionEnterprise').textContent==='Моё предприятие: Тестовое предприятие');
+  assert.ok(await page.$eval('#importBtn',el=>el.hidden));
+  await assert.rejects(call(page,'exchange_export',{passphrase:'Synthetic data 837492',pin:'837492'}),/администратор/);
+  const timers=await call(page,'network_status');
+  assert.ok(timers.idleRemaining>0 && timers.idleRemaining<=900 && timers.lifetimeRemaining<=28800);
+  assert.equal(timers.pinLimits,undefined);
   if(name==='chrome'){
     const adminContext=await page.browser().createBrowserContext();
     try{
