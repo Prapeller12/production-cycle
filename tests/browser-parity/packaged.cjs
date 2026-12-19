@@ -70,6 +70,17 @@ async function main(){
   assert.equal(snapshot.stages.length,5);
   assert.equal(snapshot.project.orderNo,'000924-27');
   assert.equal((await call('production_validate',{snapshot})).valid,true);
+  // The template is dated in 2027. Use dates relative to the Windows host,
+  // including both sides of the seven-day boundary.
+  function localDay(offset){
+    const d=new Date();d.setDate(d.getDate()+offset);
+    return [String(d.getFullYear()),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  }
+  snapshot.project.start=localDay(-20);snapshot.project.deadline=localDay(30);
+  const depth=s=>s.parentUid?1+depth(snapshot.stages.find(v=>v.uid===s.parentUid)):0;
+  [...snapshot.stages].sort((a,b)=>depth(a)-depth(b)).forEach((s,i)=>{
+    s.start=localDay(-10);s.deadline=localDay([12,8,7,0,-3][i]);
+  });
   const saved=await call('audit_save_snapshot',{snapshot,userId:admin.id,pin,comment:'Сохранено из шаблона',evidence:null});
   const projectId=saved.projectId,load=()=>call('production_load_snapshot_by_id',{projectId});
   const original=await load();
@@ -78,7 +89,7 @@ async function main(){
   const txt=await call('production_export_txt',{snapshot:original});
   assert.ok(txt.outgoingText.includes('000924-27'));assert.equal(txt.incomingText.trim().split('\n').length,6);
   const due=await call('production_list_deadline_control');
-  assert.ok(Array.isArray(due)&&due.length>0);
+  assert.deepEqual(due.map(x=>[x.daysRemaining,x.riskGroup]),[[-3,'overdue'],[0,'today'],[7,'next_7_days']]);
   const backups=await call('backup_schedule_status');
   assert.equal(backups.intervalSeconds,600);
   console.log(edition,'PASS XLSX project, 5 stages, report, deadlines, both register TXT exports');
