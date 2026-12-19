@@ -1,0 +1,39 @@
+name: Production Cycle standalone Windows baseline
+on:
+  push:
+    branches: [browser/autonomous-pc-20261219]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            server/target
+          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-
+            secure-web-${{ runner.os }}-
+      - name: Validate approved app and list source revisions
+        shell: bash
+        run: |
+          git rev-parse "HEAD^{tree}"
+          git ls-tree -r HEAD > source-index.txt
+          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-index
+          path: source-index.txt
+          retention-days: 1
+      - name: Baseline embedded Windows application
+        shell: pwsh
+        run: |
+          cargo build --release --locked --features test-edition --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path server/Cargo.toml --no-run
