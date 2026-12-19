@@ -1,96 +1,26 @@
-name: Production Cycle autonomous Windows x64
+name: Validate standalone Windows account separation
 on:
   push:
     branches: [browser/autonomous-pc-20261219]
 permissions:
   contents: read
+  actions: read
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 32
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/git
-            ~/.cargo/registry
-            server/target
-          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-
-            secure-web-${{ runner.os }}-
-      - name: Test embedded standalone mode on Windows
-        shell: pwsh
-        run: |
-          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          cargo test --features autonomous --release --locked --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-      - name: Build an EXE with statically linked runtime and embedded resources
-        shell: pwsh
-        run: |
-          cargo build --release --features autonomous --locked --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & ./scripts/browser/package-autonomous.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/stage" -Archive "$env:RUNNER_TEMP/release/ProductionCycle_Autonomous_Windows_x64.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Autonomous-Windows-x64
-          path: ${{ runner.temp }}/release/*.zip
-  desktop:
-    needs: windows
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            engine: edge
-          - os: windows-2025
-            engine: chrome
-          - os: windows-2022
-            engine: firefox
-          - os: windows-2022
-            engine: yandex
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: Autonomous-Windows-x64
-          path: ${{ runner.temp }}/release
-      - name: Fresh profile and restart using only a renamed copy of the standalone EXE
-        shell: pwsh
-        run: |
-          $folder="$env:RUNNER_TEMP/Проверка ПК"
-          Expand-Archive "$env:RUNNER_TEMP/release/*.zip" $folder
-          npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
-          mkdir dist/standalone
-          node tests/browser-parity/autonomous.cjs "$folder" ${{ matrix.engine }} dist/standalone
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ui-${{ matrix.engine }}
-          path: dist/standalone
-          retention-days: 7
   profiles:
-    needs: windows
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Autonomous-Windows-x64
+          run-id: 50519019358
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/release
-      - name: Run the unpacked EXE from a read-only folder as two standard Windows users
+      - name: Check original package and two independent Windows profiles
         shell: pwsh
         run: |
-          Expand-Archive "$env:RUNNER_TEMP/release/*.zip" "$env:RUNNER_TEMP/kit"
+          $zip=Get-Item "$env:RUNNER_TEMP/release/*.zip"
+          if((Get-FileHash $zip.FullName).Hash -ne '70010c4cbe9de2e062e5bda198e38b3bafc174a36a2820bc6fdcca2d65ccf6fd'){throw 'Unexpected archive'}
+          Expand-Archive $zip.FullName "$env:RUNNER_TEMP/kit"
           & ./scripts/browser/check-autonomous-user.ps1 -Kit "$env:RUNNER_TEMP/kit"

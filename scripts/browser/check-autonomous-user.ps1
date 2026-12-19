@@ -16,10 +16,17 @@ try{
       Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $u
       $cred=[pscredential]::new("$env:COMPUTERNAME\$name",$password)
       $launch=@{FilePath=$exe;WorkingDirectory=$folder;Credential=$cred;LoadUserProfile=$true;PassThru=$true}
-      $proc=Start-Process @launch -ArgumentList '--serve'
+      $err=Join-Path $env:RUNNER_TEMP "$name-stderr.txt"
+      $proc=Start-Process @launch -ArgumentList '--serve' -RedirectStandardError $err
       $ready=$false
       foreach($n in 1..140){
-        if($proc.HasExited){throw "Standard account program exited $($proc.ExitCode)"}
+        if($proc.HasExited){
+          if(Test-Path $err){Get-Content $err -Encoding utf8 -ErrorAction Continue}
+          $homeDir=Join-Path "$env:SystemDrive/Users" $name
+          Write-Host "Expected user folder exists: $(Test-Path $homeDir)"
+          Write-Host "Expected app folder exists: $(Test-Path (Join-Path $homeDir 'AppData/Local/ProductionCycle/Autonomous/data'))"
+          throw "Standard account program exited $($proc.ExitCode)"
+        }
         try{
           $result=Invoke-RestMethod -Uri 'http://127.0.0.1:18081/health' -TimeoutSec 2
           if($result.mode -eq 'autonomous'){$ready=$true;break}
