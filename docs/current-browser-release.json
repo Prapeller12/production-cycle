@@ -7,37 +7,159 @@
   "sharedSessionLimit": 15,
   "administratorLimit": 2,
   "workingInstallationUpgradeGuide": "browser-start.txt",
-  "artifact": "ProductionCycle_Web_Admin_Presence_Windows_x64.zip",
-  "artifactSizeBytes": 5703954,
-  "artifactSHA256": "d08142495166cff3dc3a7e5653f3dff8f6d7bc37df1b9e444bfb55e3f2655896",
-  "sourceCommit": "a3ce3e25e6e977d5fdcb1e0a6b2d7d37edf9bfd8",
-  "sourceTree": "17c9e690d8ef9880aa387202eafe8f0db55baa42",
+  "artifact": "ProductionCycle_Server_2026-12-19_Windows_x64.zip",
+  "artifactSizeBytes": 6020792,
+  "artifactSHA256": "f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84",
+  "sourceCommit": "5eb2a868e44abf3caff0ad625b205da2754ef54a",
+  "sourceTree": "4d3caec4e46af4808951dc2d2a781c75d92336f4",
   "previousBrowserRelease": {
-    "sourceCommit": "ecac2f5d386aa47d15e62d10623343183788cd43",
-    "artifactSHA256": "7f1aa803358f6a46dce5c6fc6fd78d37f6cfa0610d93dde9cb75012206da448b"
+    "sourceCommit": "c78403ca7dca27333f8bab987f0f4693d2baa064",
+    "workflowRun": 50493858021
   },
-  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/47528246000",
-  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/47528246000/artifacts/15936890569",
-  "adminUserDirectory": {
-    "presenceSource": "server-side unexpired sessions validated against active profile ID, role and public-key fingerprint",
-    "onlineHighlight": "admin only",
-    "normalStatusPollSeconds": 2,
-    "defaultSessionExpirySeconds": 120,
-    "deletedHiddenByDefault": true,
-    "blockedProfilesVisible": true,
-    "databaseMigrationRequiredForThisChange": false
+  "workflowRun": "https://github.com/Prapeller12/production-cycle/actions/runs/50496627356",
+  "workflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/50496627356/artifacts/17313526202",
+  "personalWorkflowArtifact": "https://github.com/Prapeller12/production-cycle/actions/runs/50496627356/artifacts/17313147500",
+  "personal": {
+    "guide": "test-edition.txt",
+    "binding": "127.0.0.1:18080",
+    "dataDirectory": "test-data",
+    "configurationOverride": false,
+    "frontend": "embedded",
+    "sameBrowserBundle": true,
+    "automaticSynchronization": false
+  },
+  "releases": [
+    {
+      "filename": "ProductionCycle_Server_2026-12-19_Windows_x64.zip",
+      "files": 87,
+      "bytes": 6020792,
+      "sha256": "f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84",
+      "exe": "production-cycle-server.exe",
+      "exeSHA256": "b5226ccaea4f8cbed590833f23f1e2a26346244c2fee5b0e8fc11168fb1b82d4",
+      "authenticode": false
+    },
+    {
+      "filename": "ProductionCycle_Test_2026-12-19_Windows_x64.zip",
+      "files": 4,
+      "bytes": 5906629,
+      "sha256": "f79ea5d700c647fc4a1e79efe6b6b15697517edbb85a6c67977a06dce530466e",
+      "exe": "ProductionCycle-Test.exe",
+      "exeSHA256": "23ca99c27c3d6181047f752670e15e6085092a201b7a412ebc9c41d2072f20c7",
+      "authenticode": false
+    },
+    {
+      "filename": "ProductionCycle_Web_Update_Windows_x64.zip",
+      "files": 11,
+      "bytes": 5561125,
+      "sha256": "6da42950b7c426f68b3ff4dfc1b0d52f492f72a246f998ab30be987f5f6c5126",
+      "exe": "production-cycle-server.exe",
+      "exeSHA256": "b5226ccaea4f8cbed590833f23f1e2a26346244c2fee5b0e8fc11168fb1b82d4",
+      "authenticode": false
+    }
+  ],
+  "upgrade": {
+    "files": [
+      "BUILD.txt",
+      "production-cycle-server.exe",
+      "frontend/browser.html",
+      "frontend/browser-app.js",
+      "frontend/index.html",
+      "frontend/services/backend.js",
+      "frontend/styles/user-administration.css",
+      "frontend/ui/app.js",
+      "frontend/styles/app.css",
+      "frontend/ui/db-exchange.js",
+      "frontend/styles/report-print.css"
+    ],
+    "validatedExecutableAndResources": 77,
+    "testedPreviousVersions": [
+      {
+        "release": "07",
+        "exeSHA256": "585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32",
+        "changed": [
+          "BUILD.txt",
+          "frontend/browser-app.js",
+          "frontend/browser.html",
+          "frontend/index.html",
+          "frontend/services/backend.js",
+          "frontend/styles/app.css",
+          "frontend/styles/user-administration.css",
+          "frontend/ui/app.js",
+          "frontend/ui/db-exchange.js",
+          "production-cycle-server.exe"
+        ]
+      },
+      {
+        "release": "07-CI",
+        "exeSHA256": "585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32",
+        "changed": [
+          "BUILD.txt",
+          "frontend/browser-app.js",
+          "frontend/browser.html",
+          "frontend/index.html",
+          "frontend/services/backend.js",
+          "frontend/styles/app.css",
+          "frontend/styles/report-print.css",
+          "frontend/styles/user-administration.css",
+          "frontend/ui/app.js",
+          "frontend/ui/db-exchange.js",
+          "production-cycle-server.exe"
+        ]
+      },
+      {
+        "release": "13",
+        "exeSHA256": "ef1493a7ee054ce4c0d2c3023f9d99df8953d3be371ebb80ff73604e25fc4966",
+        "changed": [
+          "BUILD.txt",
+          "frontend/browser-app.js",
+          "frontend/browser.html",
+          "frontend/index.html",
+          "frontend/services/backend.js",
+          "frontend/styles/app.css",
+          "frontend/ui/app.js",
+          "frontend/ui/db-exchange.js",
+          "production-cycle-server.exe"
+        ]
+      },
+      {
+        "release": "19",
+        "exeSHA256": "2665e29d07f97c71d5c8d182c1958d23b1d23b3de2bf122dcbf91bdb557eeaab",
+        "changed": [
+          "BUILD.txt",
+          "frontend/browser-app.js",
+          "frontend/browser.html",
+          "frontend/index.html",
+          "frontend/services/backend.js",
+          "frontend/styles/app.css",
+          "frontend/ui/app.js",
+          "production-cycle-server.exe"
+        ]
+      }
+    ],
+    "retainConfigurationAndData": true
   },
   "nodeUnitTestsPassed": 79,
-  "rustDefaultTestsPassed": 63,
-  "rustDefaultTestsIgnored": 4,
+  "rustDefaultTestsPassed": 74,
+  "rustDefaultTestsIgnored": 5,
+  "additionalRuns": {
+    "syntheticFixtureGeneration": "Windows",
+    "externalDatabaseTests": "Four checks executed locally outside CI, without publishing database contents",
+    "linuxSelectedTests": 12
+  },
   "windowsServer2022BrowserChecks": {
     "edge": {
+      "completedFromFile": 3,
+      "completedWithAdminReview": 1,
+      "completedWithValidEvidence": 3,
+      "allVisibleAfterToggle": 52,
+      "edgeNativePrint": true,
+      "adminProjectSync": true,
       "adminDirectory": true,
-      "liveOnlineTransitions": false,
+      "liveOnlineTransitions": true,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "edge",
-      "version": "158.0.4370.45",
+      "version": "159.0.4402.55",
       "widths": [
         1600,
         1366,
@@ -69,12 +191,18 @@
       "legacyTransition": false
     },
     "chrome": {
+      "completedFromFile": 3,
+      "completedWithAdminReview": 1,
+      "completedWithValidEvidence": 3,
+      "allVisibleAfterToggle": 52,
+      "edgeNativePrint": false,
+      "adminProjectSync": true,
       "adminDirectory": true,
       "liveOnlineTransitions": true,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": true,
       "browser": "chrome",
-      "version": "158.0.8127.89",
+      "version": "159.0.8154.59",
       "widths": [
         1600,
         1366,
@@ -106,12 +234,18 @@
       "legacyTransition": true
     },
     "firefox": {
+      "completedFromFile": 3,
+      "completedWithAdminReview": 1,
+      "completedWithValidEvidence": 3,
+      "allVisibleAfterToggle": 52,
+      "edgeNativePrint": false,
+      "adminProjectSync": true,
       "adminDirectory": true,
-      "liveOnlineTransitions": false,
+      "liveOnlineTransitions": true,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "firefox",
-      "version": "161.0",
+      "version": "162.0",
       "widths": [
         1600,
         1366,
@@ -143,8 +277,14 @@
       "legacyTransition": false
     },
     "yandex": {
+      "completedFromFile": 3,
+      "completedWithAdminReview": 1,
+      "completedWithValidEvidence": 3,
+      "allVisibleAfterToggle": 52,
+      "edgeNativePrint": false,
+      "adminProjectSync": true,
       "adminDirectory": true,
-      "liveOnlineTransitions": false,
+      "liveOnlineTransitions": true,
       "retainedDeletedProjectHistory": true,
       "sessionReturn": false,
       "browser": "yandex",
@@ -180,126 +320,63 @@
       "legacyTransition": false
     }
   },
-  "earlierBrowserStartup": {
-    "chrome116": {
-      "desktopTransfer": true,
-      "browser": "chrome116",
-      "version": "116.0.5845.96",
-      "create": true,
-      "reloads": 2,
-      "wrongPhraseRejected": false,
-      "automaticOpen": true,
-      "reopened": true,
-      "profilePreserved": true
+  "edgePrint": {
+    "A4": {
+      "pages": 4,
+      "chartBarsOrFills": 51,
+      "rows": 51,
+      "nativeEdgePdf": true
     },
-    "firefox140": {
-      "desktopTransfer": true,
-      "browser": "firefox140",
-      "version": "140.0",
-      "create": true,
-      "reloads": 2,
-      "wrongPhraseRejected": false,
-      "automaticOpen": true,
-      "reopened": true,
-      "profilePreserved": true
+    "A3": {
+      "pages": 3,
+      "chartBarsOrFills": 51,
+      "rows": 51,
+      "nativeEdgePdf": true
     }
   },
-  "packagedFrontendChecks": {
-    "packagedSourceFilesCompared": 75,
-    "archiveFilesVerified": 88,
-    "textLineEndingsNormalizedForComparison": true
-  },
-  "windowsServer2019": {
-    "status": "passed",
-    "checks": [],
-    "windows": {
-      "ProductName": "Windows Server 2019 Standard Evaluation",
-      "EditionID": "ServerStandardEval",
-      "InstallationType": "Server",
-      "UBR": 3650,
-      "build": 17763,
-      "productType": 3,
-      "architecture": "AMD64",
-      "powershell": "5.1.17763.2931"
-    },
-    "sha256": {
-      "release.zip": "d08142495166cff3dc3a7e5653f3dff8f6d7bc37df1b9e444bfb55e3f2655896",
-      "START-SERVER.cmd": "3b9f0b6d4792b94ae2fd34499527e50a281d8eba07c36a614552eaf1c464eefc",
-      "Start-ProductionCycle.ps1": "094ead84fa37bd377ebc28d772d6bc29897cfcfc5a26f433ba879dabf0de4c80"
-    },
-    "browser": {
-      "desktopTransfer": true,
-      "browser": "chrome131",
-      "version": "131.0.6778.204",
-      "create": true,
-      "reloads": 2,
-      "wrongPhraseRejected": false,
-      "automaticOpen": true,
-      "reopened": true,
-      "profilePreserved": true
-    },
-    "timeUtc": "2026-12-05T14:20:47.764603+00:00"
-  },
-  "scope": "Synthetic acceptance data. The private production installation and its data were outside the test environment.",
-  "latestInPlaceUpdate": {
-    "filename": "ProductionCycle_Server_Update_Windows_x64.zip",
-    "sizeBytes": 5234956,
-    "sha256": "f0d24c81142a45b6d9765ba9a16b35b6d6107bf420e1884ea6c91a294fe3a556",
-    "runtimeCommit": "53e249087152dd7e5fe2315b709c1f60483d374a",
-    "runtimePackageRun": 47875485876,
-    "frontendCommit": "0e2ba7610e330d7122e383b731e4306fc031d813",
-    "testSourceCommit": "0e157ab3367eff9726e2b4bed6e0244161438398",
-    "inPlaceBrowserRun": 47878250448,
-    "files": [
-      "BUILD.txt",
-      "frontend/browser-app.js",
-      "frontend/browser.html",
-      "frontend/dashboards/js/tauri-adapter.js",
-      "frontend/index.html",
-      "frontend/services/browser-transport.js",
-      "frontend/styles/report-print.css",
-      "frontend/styles/user-administration.css",
-      "frontend/ui/app.js",
-      "frontend/ui/db-exchange.js",
-      "frontend/ui/user-administration.js",
-      "production-cycle-server.exe"
+  "concurrentChecks": {
+    "packages": [
+      "Browser",
+      "Test"
     ],
-    "browserChecks": {
-      "edge": {
-        "version": "158.0.4370.45",
-        "adminProjectSync": true,
-        "liveOnlineTransitions": true,
-        "nativePDF": {
-          "A4": {
-            "pages": 4,
-            "chartBarsOrFills": 51,
-            "rows": 51,
-            "nativeEdgePdf": true
-          },
-          "A3": {
-            "pages": 3,
-            "chartBarsOrFills": 51,
-            "rows": 51,
-            "nativeEdgePdf": true
-          }
-        }
-      },
-      "chrome": {
-        "version": "158.0.8127.89",
-        "adminProjectSync": true,
-        "liveOnlineTransitions": true
-      },
-      "firefox": {
-        "version": "161.0",
-        "adminProjectSync": true,
-        "liveOnlineTransitions": true
-      },
-      "yandex": {
-        "version": "26.10.3.771",
-        "adminProjectSync": true,
-        "liveOnlineTransitions": true
+    "concurrent": [
+      "edge",
+      "chrome",
+      "firefox"
+    ],
+    "sessions": 3,
+    "uniqueProfiles": 2,
+    "sameSessionAdditionalTab": true,
+    "separateDrafts": true,
+    "staleWriteBlocked": true,
+    "explicitRefreshWithConfirmation": true,
+    "independentPersistenceAcrossRestart": true
+  },
+  "dependencies": {
+    "tool": "cargo audit",
+    "database": "5b2b7853b76ff541d8c5af72de0f8b919abed179",
+    "dependencyCount": 205,
+    "matchedAdvisories": 0,
+    "warnings": [
+      {
+        "kind": "unmaintained",
+        "package": "chrono",
+        "version": "0.4.46",
+        "id": "RUSTSEC-2026-0543"
       }
-    },
-    "scope": "Occupied web server, signed administrator update from a strictly newer full SQLite or PCDB snapshot. Missing rows are added. Completed and locally newer stages are protected. Server configuration, TLS and working data directories are excluded."
-  }
+    ]
+  },
+  "limitations": [
+    "No physical printer or customer LAN test",
+    "No direct run on Windows 10, Windows 11 or Server 2019",
+    "No embedded Authenticode signature",
+    "No live deployment"
+  ],
+  "additionalWorkflow": "https://github.com/Prapeller12/production-cycle/actions/runs/50497301962",
+  "additionalWindowsPackages": [
+    "Two launches without arguments and clean stop",
+    "15 sessions, overflow and release",
+    "XLSX template, deadline boundaries, report and TXT pair",
+    "Backup, signed deletion, restore, protected export, changed PIN and verified journal after restart"
+  ]
 }
