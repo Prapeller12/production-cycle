@@ -1068,7 +1068,11 @@ pub fn attach_completion_confirmations(
         latest.entry(uid).or_insert_with(|| CompletionConfirmation { confirmer:payload.actor_name,key_fingerprint:payload.key_fingerprint,created_at:payload.created_at,document_type:payload.evidence_type.unwrap_or_default(),document_reference:payload.evidence_reference.unwrap_or_default(),comment:payload.comment,signature_valid });
     }
     transfer_history::append_confirmations(&conn,project_id,&mut latest)?;
-    for row in &mut report.stages { row.completion_confirmation = latest.remove(&row.stage.uid); }
+    for row in &mut report.stages {
+        row.completion_confirmation = if row.stage.status==StageStatus::Done {
+            latest.remove(&row.stage.uid)
+        } else { None };
+    }
     Ok(())
 }
 

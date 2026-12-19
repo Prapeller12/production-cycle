@@ -14,7 +14,8 @@ impl App {
         if matches!(command, "exchange_sync_preview" | "exchange_sync_commit") {
             let actor=user.as_ref().ok_or("Войдите под профилем администратора.")?;
             let approval=if command=="exchange_sync_commit" {
-                Some((arg(args,"token")?,arg(args,"pin")?,arg(args,"comment")?,arg(args,"trust")?))
+                let selected:Option<Vec<String>>=arg(args,"confirmedDone")?;
+                Some((arg(args,"token")?,arg(args,"pin")?,arg(args,"comment")?,arg(args,"trust")?,selected.unwrap_or_default()))
             }else{None};
             return value(crate::project_sync::run(&self.db, actor, arg(args,"data")?, arg(args,"passphrase")?, approval)?)
         }

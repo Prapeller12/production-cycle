@@ -74,6 +74,7 @@ pub struct ProductionProjectInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(PartialEq, Eq)]
 pub struct ProductionStageInput {
     pub uid: String,
     pub seq: i64,
@@ -444,11 +445,31 @@ pub fn build_report(snapshot:&ProductionSnapshot,today:NaiveDate)->Result<Produc
 }
 
 pub(crate) fn save_snapshot_tx(tx:&Transaction<'_>,snapshot:&ProductionSnapshot)->Result<i64> {
-    validate_snapshot_revision(tx,snapshot)?;
+    let previous=validated_previous(tx,snapshot)?;
+    // A project save rewrites all rows for the parent links. Keep per-stage
+    // timestamps independent from that physical rewrite, including for children.
+    let mut prior=HashMap::new();
+    if let Some(id)=snapshot.database_id {
+        let mut q=tx.prepare("SELECT uid,created_at,updated_at FROM production_stage WHERE cycle_id=?")?;
+        let mut rows=q.query([id])?;
+        while let Some(row)=rows.next()? {
+            prior.insert(row.get::<_,String>(0)?,(row.get::<_,String>(1)?,row.get::<_,String>(2)?));
+        }
+    }
+    let old: HashMap<_,_>=previous.iter().flat_map(|v|v.stages.iter()).map(|s|(s.uid.as_str(),s)).collect();
     let now=Local::now().to_rfc3339();
     let cycle_id=if let Some(id)=snapshot.database_id{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM production_cycle WHERE id=?1 AND deleted_at IS NULL)",[id],|r|r.get(0))?;if !exists{return Err(ProductionError::Validation("Проект удалён или больше не найден в базе данных.".into()))}tx.execute("UPDATE production_cycle SET order_no=?1,root_reg_number=?1,name=?2,initiator=?3,executor=?4,enterprise=?5,start_date=?6,deadline=?7,updated_at=?8,topic=?10 WHERE id=?9",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,id,snapshot.project.topic.trim()])?;tx.execute("DELETE FROM production_stage WHERE cycle_id=?1",[id])?;id}else{tx.execute("INSERT INTO production_cycle(order_no,root_reg_number,name,initiator,executor,enterprise,start_date,deadline,created_at,updated_at,topic) VALUES(?1,?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)",params![clean(&snapshot.project.order_no),clean(&snapshot.project.name),clean(&snapshot.project.initiator),clean(&snapshot.project.executor),clean(&snapshot.project.enterprise),snapshot.project.start,snapshot.project.deadline,now,snapshot.project.topic.trim()])?;tx.last_insert_rowid()};
     let mut id_by_uid=HashMap::<String,i64>::new();
-    for (s,_) in preorder(&snapshot.stages){let parent_id=s.parent_uid.as_ref().and_then(|u|id_by_uid.get(u)).copied();tx.execute("INSERT INTO production_stage(cycle_id,uid,seq,reg_number,parent_stage_id,sort_order,title,executor,addressees,start_date,deadline,status,comment,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",params![cycle_id,s.uid,s.seq,stage_reg(&snapshot.project.order_no,s.seq),parent_id,s.sort,clean(&s.title),clean(&s.executor),clean(&s.addressees),s.start,s.deadline,s.status.as_str(),clean(&s.comment),now])?;id_by_uid.insert(s.uid,tx.last_insert_rowid());}
+    for (s,_) in preorder(&snapshot.stages) {
+        let parent_id=s.parent_uid.as_ref().and_then(|u|id_by_uid.get(u)).copied();
+        let (created,updated)=match prior.get(&s.uid) {
+            Some((created,updated)) if old.get(s.uid.as_str()).copied()==Some(&s) => (created,updated),
+            Some((created,_)) => (created,&now),
+            None => (&now,&now),
+        };
+        tx.execute("INSERT INTO production_stage(cycle_id,uid,seq,reg_number,parent_stage_id,sort_order,title,executor,addressees,start_date,deadline,status,comment,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![cycle_id,s.uid,s.seq,stage_reg(&snapshot.project.order_no,s.seq),parent_id,s.sort,clean(&s.title),clean(&s.executor),clean(&s.addressees),s.start,s.deadline,s.status.as_str(),clean(&s.comment),created,updated])?;
+        id_by_uid.insert(s.uid,tx.last_insert_rowid());
+    }
     Ok(cycle_id)
 }
 
@@ -483,12 +504,15 @@ fn snapshot_revision(snapshot:&ProductionSnapshot)->Result<String>{
 }
 
 pub(crate) fn validate_snapshot_revision(conn:&Connection,snapshot:&ProductionSnapshot)->Result<()>{
-    let Some(project_id)=snapshot.database_id else{return Ok(())};
+    validated_previous(conn,snapshot).map(|_|())
+}
+fn validated_previous(conn:&Connection,snapshot:&ProductionSnapshot)->Result<Option<ProductionSnapshot>>{
+    let Some(project_id)=snapshot.database_id else{return Ok(None)};
     let current=load_snapshot_by_id_conn(conn,project_id)?.ok_or_else(||ProductionError::Validation("Проект удалён или больше не найден в базе данных.".into()))?;
     if snapshot.base_revision.as_deref()!=current.base_revision.as_deref(){
         return Err(ProductionError::Validation("Проект изменён другим пользователем или восстановлен из резервной копии. Ваши изменения не записаны. Сохраните текущий черновик и повторно откройте актуальную версию проекта перед сохранением.".into()))
     }
-    Ok(())
+    Ok(Some(current))
 }
 
 #[cfg(not(feature = "server"))]

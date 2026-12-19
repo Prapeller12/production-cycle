@@ -1005,7 +1005,7 @@ pub fn exchange_bootstrap_preview(
         .ok_or("Для первого запуска нужен файл, созданный кнопкой «Скачать базу».")?;
     let desktop = p.kind == "legacy";
     let fingerprint = if desktop { p.id.clone() } else { hash(&B64.decode(&p.key).map_err(err)?) };
-    Ok(json!({"token":hash(&bytes(&p)?),"sender":p.exporter,"desktop":desktop,"fingerprint":fingerprint,"admins":image.admins()?,"profiles":image.profile_count(),"projects":image.project_count(),"stages":image.stage_count(),"events":image.event_count()}))
+    Ok(json!({"token":hash(&bytes(&p)?),"sender":p.exporter,"desktop":desktop,"fingerprint":fingerprint,"admins":image.admins()?,"profiles":image.profile_count(),"projects":image.project_count(),"stages":image.stage_count(),"completedStages":p.parts.iter().flat_map(|part|part.current.stages.iter()).filter(|s|s.status==crate::production::StageStatus::Done).count(),"events":image.event_count()}))
 }
 fn seed(tx: &Transaction, p: &Packet, shared: bool, admin_id: i64, pin: &str) -> R<()> {
     empty_destination(tx)?;
@@ -1335,12 +1335,95 @@ mod exchange_tests {
         child.parent_uid=Some("S1".into());child.title="Дополнительная проверка".into();
         newer.next_seq+=1;newer.stages.push(child);
         newer.stages[0].status=crate::production::StageStatus::Work;newer.stages[0].deadline="2026-12-24".into();
-        db.save_signed_snapshot(&newer,admin.id,PIN,"Обновление тестового снимка",None).unwrap();
+        for stage in &mut newer.stages {
+            if matches!(stage.uid.as_str(),"S2"|"S3"|"QA-SYNC-CHILD") {
+                stage.status=crate::production::StageStatus::Done;
+            }
+        }
+        let evidence=serde_json::from_value(json!({"documentType":"Акт приёмки","documentReference":"№ QA-703",
+            "comment":"Приняты три операции","stageUids":["S2","S3","QA-SYNC-CHILD"]})).unwrap();
+        db.save_signed_snapshot(&newer,admin.id,PIN,"Обновление тестового снимка",Some(evidence)).unwrap();
         let mut out=Connection::open(dir.join("newer.db")).unwrap();
         crate::vault::copy(&db.conn.lock().unwrap(), &mut out).unwrap();
         std::fs::write(dir.join("fingerprint.txt"),reviewer.key_fingerprint).unwrap();
         let old = crate::vault::keyed(&dir.join("prior.db"),rusqlite::OpenFlags::default(),Some("Previous fixture 837492")).unwrap();
         crate::production::initialize_schema(&old).unwrap();
+    }
+    #[cfg(feature="server")]
+    #[test]
+    fn completed_child_roundtrip_db_and_pcdb_into_existing_server() {
+        use crate::production::StageStatus;
+        let db=ProductionDb::memory().unwrap();
+        let admin=operator(&db,"Администратор","admin",None);
+        let mut original=sample();
+        let mut child=original.stages[0].clone();
+        child.uid="child".into(); child.seq=2; child.sort=2;
+        child.parent_uid=Some("S1".into()); child.title="Зависимый этап".into();
+        original.stages.push(child); original.next_seq=3;
+        db.save_signed_snapshot(&original,admin.id,PIN,"Создание проекта",None).unwrap();
+        let initial={
+            let c=db.conn.lock().unwrap();
+            c.execute_batch("UPDATE production_cycle SET updated_at='2026-01-02T00:00:00Z';
+                UPDATE production_stage SET created_at='2026-01-01T00:00:00Z',updated_at='2026-01-02T00:00:00Z'").unwrap();
+            let raw=c.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+            exchange_file::read(&raw,"").unwrap()
+        };
+        let mut snapshot=db.load_snapshot_by_id(1).unwrap().unwrap();
+        snapshot.stages[1].status=StageStatus::Done;
+        let evidence=serde_json::from_value(json!({"documentType":"Акт приёмки","documentReference":"№ 703",
+            "comment":"Приёмка","stageUids":["child"]})).unwrap();
+        db.save_signed_snapshot(&snapshot,admin.id,PIN,"Завершение",Some(evidence)).unwrap();
+        let (raw,packet,sig)={
+            let mut c=db.conn.lock().unwrap();
+            let stamps: (String,String)=c.query_row("SELECT created_at, updated_at FROM production_stage WHERE uid='S1'",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(stamps,("2026-01-01T00:00:00Z".to_string(),"2026-01-02T00:00:00Z".to_string()));
+            let raw=c.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+            let tx=c.transaction().unwrap();
+            let (packet,sig)=make_packet(&tx,None,"receipt",&admin,PIN).unwrap();
+            tx.commit().unwrap();
+            (raw,packet,sig)
+        };
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("test.pcdb");
+        let phrase="Synthetic transfer QA 703";
+        exchange_file::write(&path,&packet,&sig,phrase).unwrap();
+        for (data,pass) in [(raw,""),(std::fs::read(&path).unwrap(),phrase)] {
+            let imported=exchange_file::read(&data,pass).unwrap();
+            let fresh=ProductionDb::memory().unwrap();
+            {
+                let mut c=fresh.conn.lock().unwrap();
+                let tx=c.transaction().unwrap();
+                seed(&tx,&imported,true,admin.id,PIN).unwrap();
+                tx.commit().unwrap();
+            }
+            assert_eq!(fresh.load_snapshot_by_id(1).unwrap().unwrap().stages[1].status,StageStatus::Done);
+            let target=ProductionDb::memory().unwrap();
+            {
+                let mut c=target.conn.lock().unwrap();
+                let tx=c.transaction().unwrap();
+                seed(&tx,&initial,true,admin.id,PIN).unwrap();
+                tx.commit().unwrap();
+            }
+            let apply=|approval|crate::project_sync::run(&target,&admin,B64.encode(&data),pass.to_string(),approval);
+            let preview=apply(None).unwrap();
+            assert_eq!(preview["summary"]["sourceDone"],1);
+            assert_eq!(preview["summary"]["importedDone"],1);
+            let token=preview["token"].as_str().unwrap().to_string();
+            let approve=|ids|Some((token.clone(),PIN.to_owned(),"Перенос".to_owned(),true,ids));
+            assert!(apply(approve(vec!["unknown".to_string()])).is_err());
+            assert_eq!(target.load_snapshot_by_id(1).unwrap().unwrap().stages[1].status,StageStatus::New);
+            apply(approve(vec![])).unwrap();
+            let after=target.load_snapshot_by_id(1).unwrap().unwrap();
+            assert_eq!(after.stages[1].status,StageStatus::Done);
+            assert_eq!(after.stages[1].parent_uid.as_deref(),Some("S1"));
+            assert_eq!(after.stages[0].status,StageStatus::New);
+            let mut report=crate::production::build_report(&after,chrono::Local::now().date_naive()).unwrap();
+            audit::attach_completion_confirmations(&target,1,&mut report).unwrap();
+            let proof=report.stages[1].completion_confirmation.as_ref().unwrap();
+            assert!(proof.signature_valid);assert_eq!(proof.document_reference,"№ 703");
+            assert_eq!(target.verify_audit_log(admin.id,PIN,None).unwrap().invalid_events,0);
+            assert!(apply(None).unwrap_err().contains("строго более нов"));
+        }
     }
     fn outgoing(
         db: &ProductionDb,

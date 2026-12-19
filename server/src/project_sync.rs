@@ -67,14 +67,48 @@ fn fresh(source:Time, target:Option<Time>)->R<()> {
 struct Summary {
     new_projects:usize, updated_projects:usize, added_stages:usize, updated_stages:usize,
     retained_done:usize, unchanged_projects:usize, skipped:Vec<String>,
+    source_done:usize, already_done:usize, imported_done:usize, skipped_done:usize,
+    review_done:Vec<Review>, blocked_done:Vec<String>,
+}
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+struct Review {
+    id:String, label:String, source_time:Time, local_time:Time, local_status:String,
+}
+impl Summary {
+    fn skip(&mut self,label:&str,reason:&str,n:usize) {
+        self.skipped.push(format!("{label} — {reason}. Выполненных в файле: {n}"));
+        self.skipped_done+=n;
+    }
+}
+fn done_count(snapshot:&ProductionSnapshot)->usize {
+    snapshot.stages.iter().filter(|stage|stage.status==StageStatus::Done).count()
+}
+// Do not offer date-conflict recovery for a stage deliberately reopened here.
+fn reopened(c:&Connection,id:i64)->R<BTreeSet<String>> {
+    let mut out=BTreeSet::new();
+    let mut q=c.prepare("SELECT stage_uid,changes_json FROM audit_event WHERE project_id=?").map_err(err)?;
+    let mut rows=q.query([id]).map_err(err)?;
+    while let Some(row)=rows.next().map_err(err)? {
+        if let Some(uid)=row.get::<_,Option<String>>(0).map_err(err)? {out.insert(format!("uid:{uid}"));}
+        let changes:Vec<audit::AuditChange>=serde_json::from_str(&row.get::<_,String>(1).map_err(err)?).map_err(err)?;
+        for ch in changes {
+            if ch.entity=="Этап" && ch.field=="Статус" && ch.before=="Выполнено" {
+                if let Some(reg)=ch.entity_id {out.insert(format!("reg:{reg}"));}
+            }
+        }
+    }
+    Ok(out)
 }
 struct Write {
     before:Option<ProductionSnapshot>, after:ProductionSnapshot, project:Stamp,
+    automatic:bool, choices:Vec<(String,usize)>,
     stages:BTreeMap<String,Stamp>, hashes:Vec<crate::audit::transfer_history::Proof>, source_key:String,
 }
 fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionSnapshot)->R<(ProductionSnapshot,BTreeMap<String,Stamp>,usize,usize,usize)> {
     let mut next=old.clone(); let mut stamps=target.stages.clone();
-    if source.stamp.time>target.stamp.time {next.project=src.project.clone();}
+    let older_project=source.time<target.time;
+    if !older_project && source.stamp.time>target.stamp.time {next.project=src.project.clone();}
     let by_uid:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.uid.clone(),i)).collect();
     let by_seq:BTreeMap<_,_>=old.stages.iter().enumerate().map(|(i,s)|(s.seq,i)).collect();
     let source_uids:BTreeSet<_>=src.stages.iter().map(|stage|stage.uid.as_str()).collect();
@@ -109,12 +143,16 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
             let local=&mut next.stages[i];
             if uid!=&s.uid && local.parent_uid!=parent {return Err("неоднозначная подчинённость этапов".into())}
             if incoming.time<=target.stages[uid].time {continue}
+            // A later save elsewhere in this project cannot mask a newer row.
+            // With an older project only reconcile the matching completion.
+            if older_project && (s.status!=StageStatus::Done || uid!=&s.uid) {continue}
             let status=if local.status==StageStatus::Done && s.status!=StageStatus::Done {retained+=1;StageStatus::Done}else{s.status};
             if local.start!=s.start || local.deadline!=s.deadline || local.status!=status {
                 local.start=s.start.clone();local.deadline=s.deadline.clone();local.status=status;updated+=1;
                 let mut st=incoming.clone();st.created=target.stages[uid].created.clone();stamps.insert(uid.clone(),st);
             }
         }else{
+            if older_project {continue}
             let mut new=s.clone();new.parent_uid=parent;
             stamps.insert(uid.clone(),incoming.clone());next.stages.push(new);added+=1;
         }
@@ -134,6 +172,9 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
     let mut summary=Summary::default();let mut writes=Vec::new();let mut occupied=BTreeSet::new();let mut revisions=Vec::new();
     for s in incoming.iter().filter(|p|!p.removed){
         let label=format!("{} · {}",s.order,s.name);
+        let from=snapshot(src,s.id)?;
+        let completed=done_count(&from);
+        summary.source_done+=completed;
         let mut ids=BTreeSet::new();
         for h in &s.hashes {if let Some(found)=hash_ids.get(h.as_str()){ids.extend(found.iter().copied());}}
         if !legacy {ids.extend(local.iter().filter(|d|d.guid==s.guid).map(|d|d.id));}
@@ -141,35 +182,81 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
         let dest=if ids.len()==1 {local.iter().find(|d|ids.contains(&d.id))}
             else if ids.is_empty() && matches.is_empty() && sources[&key(s)]==1 {None}
             else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
-            else {summary.skipped.push(format!("{label} — неоднозначное совпадение проектов"));continue};
-        let from=snapshot(src,s.id)?;
+            else {summary.skip(&label,"неоднозначное совпадение проектов",completed);continue};
         let history=proofs.get(&s.guid).cloned().unwrap_or_default();
         if let Some(d)=dest {
             if !occupied.insert(d.id){return Err("Два проекта из файла ссылаются на один рабочий проект. Проверьте состав снимка.".into())}
-            if d.removed {summary.skipped.push(format!("{label} — проект удалён на сервере"));continue}
+            if d.removed {summary.skip(&label,"проект удалён на сервере",completed);continue}
             let before=snapshot(dst,d.id)?;
             revisions.push((d.id,before.base_revision.clone(),d.time));
-            if s.time<d.time {summary.skipped.push(format!("{label} — на сервере есть более свежие данные"));continue}
             let (after,stages,added,updated,retained)=match merge(s,&from,d,&before){
-                Ok(result)=>result,Err(reason)=>{summary.skipped.push(format!("{label} — {reason}"));continue}
+                Ok(result)=>result,Err(reason)=>{summary.skip(&label,&reason,completed);continue}
             };
             summary.retained_done+=retained;
-            if added==0 && updated==0 && bytes(&before.project)?==bytes(&after.project)? {summary.unchanged_projects+=1;continue}
-            let mut project=if s.stamp.time>d.stamp.time {s.stamp.clone()}else{d.stamp.clone()};
+            let automatic=added>0 || updated>0 || bytes(&before.project)?!=bytes(&after.project)?;
+            let mut choices=Vec::new();
+            // An exact match can be reviewed even when a legacy save rewrote every
+            // timestamp. The server, not the browser, computes the possible choices.
+            if completed>0 {
+                let old_by_uid:BTreeMap<_,_>=before.stages.iter().map(|x|(x.uid.as_str(),x)).collect();
+                let by_uid:BTreeMap<_,_>=after.stages.iter().enumerate().map(|(i,x)|(x.uid.as_str(),i)).collect();
+                let by_seq:BTreeMap<_,_>=after.stages.iter().enumerate().map(|(i,x)|(x.seq,i)).collect();
+                let reopened=reopened(dst,d.id)?;
+                for stage in from.stages.iter().filter(|x|x.status==StageStatus::Done) {
+                    let name=format!("{label} · № {} · {}",stage.seq,stage.title);
+                    let Some(&i)=by_uid.get(stage.uid.as_str()).or_else(||by_seq.get(&stage.seq)) else {
+                        summary.skipped_done+=1;
+                        summary.blocked_done.push(format!("{name} — более ранняя версия проекта, этап отсутствует на сервере"));
+                        continue;
+                    };
+                    let local_stage=&after.stages[i];
+                    if local_stage.status==StageStatus::Done {
+                        if old_by_uid.get(local_stage.uid.as_str()).is_some_and(|v|v.status==StageStatus::Done) {
+                            summary.already_done+=1;
+                        } else {summary.imported_done+=1;}
+                        continue;
+                    }
+                    let same=local_stage.uid==stage.uid && local_stage.seq==stage.seq
+                        && local_stage.title.trim()==stage.title.trim() && local_stage.parent_uid==stage.parent_uid;
+                    let was_reopened=reopened.contains(&format!("uid:{}",stage.uid))
+                        || reopened.contains(&format!("reg:{}-{:03}",d.order.trim(),stage.seq));
+                    if !same || was_reopened {
+                        summary.skipped_done+=1;
+                        let why=if !same {"не совпадают данные этапа"}else{"этап возвращён в работу на сервере"};
+                        summary.blocked_done.push(format!("{name} — {why}"));
+                        continue;
+                    }
+                    let id=hash(&bytes(&(d.id,&stage.uid))?);
+                    choices.push((id.clone(),i));
+                    summary.review_done.push(Review{id,label:name,source_time:s.stages[&stage.uid].time,
+                        local_time:d.stages[&stage.uid].time,local_status:local_stage.status.as_str().into()});
+                }
+            }
+            if !automatic && choices.is_empty() {
+                if s.time<d.time {summary.skipped.push(format!("{label} — на сервере есть более свежие данные"));}
+                else {summary.unchanged_projects+=1;}
+                continue
+            }
+            let mut project=if s.time>=d.time && s.stamp.time>d.stamp.time {s.stamp.clone()}else{d.stamp.clone()};
             project.created=d.stamp.created.clone();
-            summary.updated_projects+=1;summary.added_stages+=added;summary.updated_stages+=updated;
-            writes.push(Write{before:Some(before),after,project,stages,hashes:history,source_key:s.guid.clone()});
+            if automatic {summary.updated_projects+=1;}
+            summary.added_stages+=added;summary.updated_stages+=updated;
+            writes.push(Write{before:Some(before),after,project,stages,automatic,choices,hashes:history,source_key:s.guid.clone()});
         }else{
             let mut after=from;after.database_id=None;after.base_revision=None;check(&after)?;
+            summary.imported_done+=completed;
             summary.new_projects+=1;summary.added_stages+=after.stages.len();
-            writes.push(Write{before:None,after,project:s.stamp.clone(),stages:s.stages.clone(),hashes:history,source_key:s.guid.clone()});
+            writes.push(Write{before:None,after,automatic:true,choices:vec![],project:s.stamp.clone(),stages:s.stages.clone(),hashes:history,source_key:s.guid.clone()});
         }
     }
+    if summary.source_done!=summary.already_done+summary.imported_done+summary.skipped_done+summary.review_done.len() {
+        return Err("Не удалось сверить число выполненных этапов. Запись отменена.".into());
+    }
     let token=hash(&bytes(&(source_id,admin_id,latest,previous,&summary,revisions))?);
-    Ok((json!({"token":token,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":!writes.is_empty()}),writes))
+    Ok((json!({"token":token,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":writes.iter().any(|w|w.automatic)}),writes))
 }
 
-pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool)>)->R<Value>{
+pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool,Vec<String>)>)->R<Value>{
     if user.role!="admin"||!user.active||user.deleted{return Err("Обновлять базу проектов может только администратор.".into())}
     if data.len()>exchange_file::MAX*4/3+8{return Err("Превышен допустимый размер базы.".into())}
     let raw=STANDARD.decode(data).map_err(err)?;let file_id=hash(&raw);
@@ -181,13 +268,42 @@ pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     let mut c=db.conn.lock().map_err(err)?;
     let tx=c.transaction_with_behavior(if approval.is_some(){TransactionBehavior::Immediate}else{TransactionBehavior::Deferred}).map_err(err)?;
     let (mut report,writes)=plan(&source,&tx,legacy,&file_id,user.id,&proofs)?;
-    let Some((token,pin,comment,trust))=approval else{return Ok(report)};
+    let Some((token,pin,comment,trust,selected))=approval else{return Ok(report)};
     if !trust||Some(token.as_str())!=report["token"].as_str()||writes.is_empty(){return Err("Состав базы изменился или нет изменений. Повторите предпросмотр и подтвердите источник.".into())}
+    let mut picked:BTreeSet<_>=selected.iter().cloned().collect();
+    if picked.len()!=selected.len(){return Err("Этап указан дважды.".into())}
+    let mut confirmed=0usize;
+    let mut pending_projects=0usize;
+    let mut approved=Vec::new();
+    for mut w in writes {
+        let mut explicit=false;
+        for (key,i) in &w.choices {
+            if picked.remove(key) {
+                // Keep the local dates, comments and hierarchy. Never turn an
+                // administrator's approval into a fabricated completion event.
+                w.after.stages[*i].status=StageStatus::Done;
+                explicit=true;
+                confirmed+=1;
+            }
+        }
+        if explicit && !w.automatic {pending_projects+=1;}
+        if explicit || w.automatic { approved.push(w); }
+    }
+    if !picked.is_empty() || approved.is_empty() {
+        return Err("Проверьте выбранные этапы повторно. Изменения не записаны.".into())
+    }
+    for (field,n) in [("updatedStages",confirmed),("updatedProjects",pending_projects),("importedDone",confirmed)] {
+        let old=report["summary"][field].as_u64().unwrap_or(0);
+        report["summary"][field]=json!(old+n as u64);
+    }
+    report["summary"]["confirmedDone"]=json!(confirmed);
+    let remaining=report["summary"]["reviewDone"].as_array().map_or(0,Vec::len)-confirmed;
+    report["summary"]["unconfirmedDone"]=json!(remaining);
     audit::authenticate_admin(&tx,user.id,&pin)?;
     if comment.trim().is_empty(){return Err("Введите комментарий к обновлению.".into())}
     if let Some(dir)=&db.backup_dir {crate::backup::create_backup_from_connection(&tx,dir,"before-project-sync",true)?;}
     let mut changed=Vec::new();
-    for w in writes{
+    for w in approved{
         let id=save_snapshot_tx(&tx,&w.after).map_err(err)?;
         tx.execute("UPDATE production_cycle SET created_at=?,updated_at=? WHERE id=?",params![w.project.created,w.project.updated,id]).map_err(err)?;
         for (uid,st) in w.stages{
@@ -199,6 +315,11 @@ pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         audit::transfer_history::import(&tx,id,&w.hashes)?;
         changed.push(json!({"target":id,"changed":true}));
         let saved=snapshot(&tx,id)?;
+        let completed=|p:&ProductionSnapshot|p.stages.iter().filter(|s|s.status==StageStatus::Done)
+            .map(|s|s.uid.clone()).collect::<BTreeSet<_>>();
+        if saved.stages.len()!=w.after.stages.len() || completed(&saved)!=completed(&w.after) {
+            return Err("Не все выполненные этапы сохранены. Обновление отменено.".into())
+        }
         audit::record_exchange(&tx,user.id,&pin,id,&comment,w.before.as_ref(),&saved)?;
     }
     tx.execute("INSERT OR REPLACE INTO exchange_files(id,digest) VALUES(?,?)",params![WATERMARK,report["sourceTime"].as_str()]).map_err(err)?;
