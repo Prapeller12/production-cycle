@@ -122,9 +122,23 @@
     if(!native())throw Error('Восстановление доступно только в Windows-приложении.');
     return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin,expectedCreatedAt});
   }
-  async function networkStatus(inputOwner=null){
+  // Do not use sessionStorage for this ID. Duplicating a tab may copy that storage.
+  let draftWindowId;
+  function currentWindowId(){
+    if(!draftWindowId){
+      const bytes=window.crypto.getRandomValues(new Uint8Array(16));
+      draftWindowId=Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+    }
+    return draftWindowId;
+  }
+  async function networkStatus(inputOwner=null,watchProjectId=null){
     if(!native())return {enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
-    const result=await invoke('network_status',window.ProductionServer && Number.isSafeInteger(inputOwner)?{inputOwner}:{});
+    const args={};
+    if(window.ProductionServer){
+      if(Number.isSafeInteger(inputOwner))args.inputOwner=inputOwner;
+      if(Number.isSafeInteger(watchProjectId))args.watchProjectId=watchProjectId;
+    }
+    const result=await invoke('network_status',args);
     return result&&typeof result.enabled==='boolean'?result:{enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
   }
   async function networkLogin(userId,pin){
@@ -134,7 +148,7 @@
   async function networkSaveDraft(state,ownerId){
     if(!native())return {location:'standalone',savedAt:new Date().toISOString()};
     const args={snapshot:toSnapshot(state)};
-    if(window.ProductionServer)args.ownerId=ownerId;
+    if(window.ProductionServer){args.ownerId=ownerId;args.windowId=currentWindowId()}
     return invoke('network_save_draft',args);
   }
   async function networkLogout(){

@@ -39,7 +39,7 @@ impl App {
         Ok(Self{db,backups,sessions:Sessions::with_limits(maximum,
             Duration::from_secs(config.session_timeout_seconds),
             Duration::from_secs(config.idle_timeout_seconds),
-            Duration::from_secs(config.session_lifetime_seconds)),data,limits:Default::default(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
+            Duration::from_secs(config.session_lifetime_seconds)),data,revisions:Default::default(),limits:Default::default(),preferences,mode:crate::infrastructure::network::NetworkRuntime(!config.offline_workstation)})
     }
     fn signed_user(&mut self, token: &str) -> Result<AuditUserSummary, String> {
         let old=self.sessions.user(token)?.ok_or("Сначала создайте администратора программы.")?;

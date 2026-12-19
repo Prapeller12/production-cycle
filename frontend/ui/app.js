@@ -13,6 +13,11 @@ const modalReturnFocus=new Map();
 let statisticsController=null;
 
 const $=id=>document.getElementById(id);
+if(window.__PRODUCTION_SERVER__?.testEdition){
+  $('testEditionNotice').hidden=false;
+  document.title='ТЕСТ · '+document.title;
+  $('networkLoginTitle').textContent='Вход в тестовую базу на этом ПК';
+}
 const userAdministration=window.ProductionUserAdministration.create({container:$('adminUserManagement'),backend:B,getAdmin:()=>adminSession,getEpoch:()=>networkEpoch,onSaved:async user=>{if(adminSession?.id===user.id){adminSession={...user};$('adminSessionLabel').textContent='Администратор: '+user.displayName;}await refreshAuditUsers();}});
 $('auditUsers').addEventListener('click',async event=>{if(!adminSession)return;const button=event.target.closest('[data-admin-user-edit],[data-admin-user-statistics]');if(!button)return;const edit=button.dataset.adminUserEdit,user=auditUsers.find(item=>item.id===Number(edit||button.dataset.adminUserStatistics));if(user){if(edit)userAdministration.edit(user);else userAdministration.statistics(user);}});
 $('refreshAuditDirectory').addEventListener('click',async event=>{
@@ -401,8 +406,37 @@ async function renameDictionaryValue(index){
 function openDictionary(){setAuditView('dictionary')}
 
 let savedSnapshot=null;
-function updateSavedState(){if(!$('saveState'))return;const empty=!state.project.name&&!state.project.orderNo&&!state.stages.length,saved=J.fingerprint(state)===savedSnapshot;$('saveState').className='save-state '+(empty?'new':saved?'saved':'dirty');$('saveState').textContent=empty?'Новый проект — ещё не сохранён':saved?'Проект сохранён':'Есть несохранённые изменения'}
-async function saveProject(){const epoch=networkEpoch;try{const snapshot=J.fingerprint(state);if(B.native()){const v=await B.validate(state);if(epoch!==networkEpoch)return;if(v.errors.length){await showValidation();return}await openSignature({type:'save',defaultComment:Number.isSafeInteger(state.databaseId)?'Изменение проекта':'Первичное сохранение проекта'});return}const payload=J.stringify(state);const confirmed=await downloadText(`Производственный цикл ${fileSafe(state.project.orderNo)}.json`,payload,'application/json;charset=utf-8');if(confirmed){savedSnapshot=snapshot;updateSavedState()}else message('ok','JSON передан браузеру для сохранения. Проверьте папку загрузок.');await refreshAutocomplete()}catch(e){message('err','Не удалось сохранить: '+e)}}
+let versionWarning=null;
+function syncVersionNotice(dirty){
+  const box=$('projectVersionNotice');
+  if(!versionWarning || state.databaseId!==versionWarning.id || state.baseRevision!==versionWarning.base){
+    versionWarning=null;box.hidden=true;return;
+  }
+  $('projectVersionText').textContent=(versionWarning.removed?'Проект удалён на сервере.':'На сервере сохранена новая версия проекта.')+
+    (dirty?' Ваши правки остались в этом окне. Перед переходом зафиксируйте их, чтобы повторить в актуальной версии.':
+     versionWarning.removed?' Запись в удалённый проект недоступна.':' Откройте её перед редактированием.');
+  $('refreshProjectVersion').hidden=versionWarning.removed;
+  box.hidden=false;
+}
+$('refreshProjectVersion').onclick=async()=>{
+  const current=versionWarning;
+  if(!current || current.removed || current.id!==state.databaseId || current.base!==state.baseRevision)return;
+  const before=J.fingerprint(state),epoch=networkEpoch;
+  if(before!==savedSnapshot && !confirm('Открыть актуальную версию с сервера? Несохранённые правки в этом окне будут заменены.'))return;
+  try{
+    const latest=await B.loadById(current.id);
+    if(epoch!==networkEpoch || current.id!==state.databaseId || current.base!==state.baseRevision)return;
+    if(before!==J.fingerprint(state) || topOpenModal()){message('warn','Появились правки или открыта форма. Обновление отложено.');return}
+    if(!latest){versionWarning.removed=true;syncVersionNotice(before!==savedSnapshot);return}
+    state=latest;savedSnapshot=J.fingerprint(state);versionWarning=null;
+    rememberPersistedStatuses();syncForm();render();await refreshAutocomplete();
+    if(epoch===networkEpoch)message('ok','Открыта актуальная версия проекта.');
+  }catch(e){if(epoch===networkEpoch)message('err','Не удалось обновить проект. '+e)}
+};
+function updateSavedState(){if(!$('saveState'))return;const empty=!state.project.name&&!state.project.orderNo&&!state.stages.length,saved=J.fingerprint(state)===savedSnapshot;syncVersionNotice(!saved);$('saveState').className='save-state '+(empty?'new':saved?'saved':'dirty');$('saveState').textContent=empty?'Новый проект — ещё не сохранён':saved?'Проект сохранён':'Есть несохранённые изменения'}
+async function saveProject(){if(versionWarning){
+ $('projectVersionNotice').scrollIntoView({block:'center'});message('warn','Сначала проверьте изменения проекта на сервере.');return
+}const epoch=networkEpoch;try{const snapshot=J.fingerprint(state);if(B.native()){const v=await B.validate(state);if(epoch!==networkEpoch)return;if(v.errors.length){await showValidation();return}await openSignature({type:'save',defaultComment:Number.isSafeInteger(state.databaseId)?'Изменение проекта':'Первичное сохранение проекта'});return}const payload=J.stringify(state);const confirmed=await downloadText(`Производственный цикл ${fileSafe(state.project.orderNo)}.json`,payload,'application/json;charset=utf-8');if(confirmed){savedSnapshot=snapshot;updateSavedState()}else message('ok','JSON передан браузеру для сохранения. Проверьте папку загрузок.');await refreshAutocomplete()}catch(e){message('err','Не удалось сохранить: '+e)}}
 function loadJsonFile(f){const epoch=networkEpoch,r=new FileReader();r.onerror=()=>message('err','Не удалось прочитать файл.');r.onload=()=>{if(epoch!==networkEpoch)return;try{const candidate=J.parse(String(r.result));if(J.fingerprint(state)!==savedSnapshot&&(state.project.name||state.stages.length)&&!confirm('Заменить текущий проект данными из файла?'))return;state=candidate;savedSnapshot=J.fingerprint(state);rememberPersistedStatuses();syncForm();render();refreshAutocomplete();message('ok','Проект загружен.')}catch(e){message('err','Не удалось открыть проект: '+e.message)}};r.readAsText(f,'utf-8')}
 async function openProject(){const epoch=networkEpoch;if(!B.native()){$('jsonFile').click();return}const orderNo=clean(prompt('Введите номер ранее сохранённого заказа:',state.project.orderNo||''));if(!orderNo)return;try{const candidate=await B.load(orderNo);if(epoch!==networkEpoch)return;if(!candidate){message('err','Проект с таким номером заказа не найден.');return}if(J.fingerprint(state)!==savedSnapshot&&(state.project.name||state.stages.length)&&!confirm('Заменить текущий проект данными из локальной базы?'))return;state=candidate;savedSnapshot=J.fingerprint(state);rememberPersistedStatuses();syncForm();render();await refreshAutocomplete();message('ok','Проект загружен из локальной базы данных.')}catch(e){message('err','Не удалось открыть проект: '+e)}}
 
@@ -645,6 +679,7 @@ function interruptBrowserSession(){
  clearNetworkIdentity();clearProjectWorkspace();lockNetworkWorkspace(true);
 }
 function clearNetworkIdentity(){
+ versionWarning=null;syncVersionNotice(false);
  clearSessionWarnings();
  updateAuditPresence([]);
  showSessionEnterprise(null);
@@ -672,7 +707,8 @@ async function flushNetworkDraft(force){
 async function pollNetworkSession(){
  if(!networkMode||networkTransition||networkEvictionStarted||networkPollPending)return;
  const inputOwner=lastInputOwner;lastInputOwner=null;
- const epoch=networkEpoch,pending=B.networkStatus(inputOwner);networkPollPending=pending;
+ const watchedId=state.databaseId,watchedBase=state.baseRevision;
+ const epoch=networkEpoch,pending=B.networkStatus(inputOwner,watchedId);networkPollPending=pending;
  try{const status=await pending;if(epoch!==networkEpoch)return;
   if(window.ProductionServer&&networkSessionActive&&networkSessionUserId!==null&&(!status.active||status.userId!==networkSessionUserId)){
    interruptBrowserSession();
@@ -680,6 +716,12 @@ async function pollNetworkSession(){
    await initializeNetworkMode();
    if(!networkSessionActive&&!$('networkLoginBtn').disabled)$('networkLoginStatus').textContent='Сеанс завершён. Войдите под своим профилем, чтобы продолжить работу.';
    return;
+  }
+  if(window.ProductionServer && status.active && Number.isSafeInteger(watchedId) && status.watchedProjectId===watchedId
+      && watchedId===state.databaseId && watchedBase===state.baseRevision && typeof watchedBase==='string'
+      && Object.hasOwn(status,'currentRevision')){
+    versionWarning=status.currentRevision===watchedBase?null:{id:watchedId,base:watchedBase,removed:status.currentRevision===null};
+    syncVersionNotice(J.fingerprint(state)!==savedSnapshot);
   }
   updateSessionWarnings(status);
   updateAuditPresence(status.active && status.role==='admin' && status.userId===networkSessionUserId && Array.isArray(status.onlineUserIds)?status.onlineUserIds:[]);

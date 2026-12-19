@@ -162,3 +162,10 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
 .completion-review .checkline{cursor:pointer;padding:7px 0;border-top:1px solid #cee5dc}
 .completion-review input[type=checkbox]{flex:0 0 18px;height:18px;accent-color:#156649}
 .completion-review small{display:block;margin-top:4px}
+
+#testEditionNotice:not([hidden]){text-align:center;background:#713f12;color:white;font:700 13px/1.45 "Golos Text",sans-serif;padding:5px 10px;letter-spacing:.04em}
+.project-version-notice:not([hidden]){display:flex;align-items:center;gap:8px 14px;justify-content:space-between;flex-wrap:wrap;padding:12px 16px;background:#fff7e0;color:#74410a;border:1px solid #d7a551;border-radius:12px;margin:6px 0 14px;line-height:1.45}
+.project-version-notice span{flex:1 1 280px}
+#refreshProjectVersion:not([hidden]){background:#70450c;color:white;white-space:normal}
+#testEditionNotice[hidden],.project-version-notice[hidden],#refreshProjectVersion[hidden]{display:none!important}
+@media print{#testEditionNotice,.project-version-notice{display:none!important}}
