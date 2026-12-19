@@ -1,5 +1,5 @@
 // A normal server build reads the deployable frontend from its installation.
-// Only the personal test build bundles the exact same browser resources.
+// Personal and standalone editions bundle the very same browser resources.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var_os("CARGO_FEATURE_TEST_EDITION").is_none() { return; }

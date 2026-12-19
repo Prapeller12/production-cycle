@@ -8,6 +8,8 @@ use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, Ipv
 #[derive(Serialize, Deserialize)]
 pub struct Runtime {
     pub pid: u32,
+    #[cfg(feature="autonomous")]
+    pub port: u16,
     pub token: String,
     pub mode: String,
     pub instance: String,
@@ -24,7 +26,10 @@ pub fn identity(root: &Path, config: &Config) -> String {
 impl Runtime {
     pub fn create(root: &Path, config: &Config, mode: &str) -> Result<Self, String> {
         let path = config::inside(root, &config.data_directory)?.join("running.json");
-        let value = Self { pid: std::process::id(), token: uuid::Uuid::new_v4().to_string(), mode: mode.into(), instance: identity(root, config), path };
+        let value = Self {
+            #[cfg(feature="autonomous")]
+            port: connection_address(config)?.port(),
+            pid: std::process::id(), token: uuid::Uuid::new_v4().to_string(), mode: mode.into(), instance: identity(root, config), path };
         let temporary = value.path.with_extension(format!("{}.tmp", value.token));
         let result = (|| {
             let mut options = fs::OpenOptions::new(); options.create_new(true).write(true);

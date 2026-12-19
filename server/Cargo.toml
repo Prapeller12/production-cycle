@@ -7,6 +7,7 @@ edition = "2021"
 default = ["server"]
 server = []
 test-edition = ["server"]
+autonomous = ["test-edition"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(feature="autonomous")]
+mod autonomous;
 #[cfg(feature="test-edition")]
 mod bundled {
     include!(concat!(env!("OUT_DIR"), "/test_assets.rs"));
@@ -42,12 +44,19 @@ fn main() {
     if let Err(error) = entry() {
         eprintln!("Производственный цикл — ошибка сервера\n{error}");
         if std::env::args().skip(1).all(|arg| arg == "--offline-workstation") {
+            #[cfg(feature="autonomous")]
+            launcher::notice(&format!("Не удалось открыть автономную программу.\n\n{error}"), true);
+            #[cfg(not(feature="autonomous"))]
             launcher::notice(&format!("Не удалось открыть программу.\n\n{error}\n\nПроверьте, что ZIP распакован целиком на локальный диск."), true);
         }
         std::process::exit(1);
     }
 }
 
+#[cfg(feature="autonomous")]
+fn entry() -> Result<(), String> { autonomous::entry() }
+
+#[cfg(not(feature="autonomous"))]
 fn entry() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     // The isolated EXE may not be redirected to a production root, config or service.

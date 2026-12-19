@@ -279,6 +279,13 @@ fn same_origin(request:&Request,config:&Config)->bool{
     }
 }
 
+fn browser_config(config:&Config)->String{
+    if cfg!(feature="autonomous"){
+        "window.__PRODUCTION_SERVER__={enabled:true,offline:true,testEdition:false,autonomous:true};".to_string()
+    }else{
+        format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{},testEdition:{}}};",config.offline_workstation,cfg!(feature="test-edition"))
+    }
+}
 #[derive(Deserialize)] struct Invocation {command:String, #[serde(default)] args:Value}
 fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtime:&crate::launcher::Runtime,stop:&AtomicBool){
     if !allowed_host(&request,config){error(request,400,"Адрес запроса не соответствует настройке publicUrl сервера.");return;}
@@ -364,7 +371,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
     }
     if request.method()!=&Method::Get && request.method()!=&Method::Head{error(request,405,"Метод не поддерживается.");return;}
     if path=="/health"{let _=request.respond(response(serde_json::to_vec(&runtime.health()).unwrap_or_default(),200,"application/json"));return;}
-    if path=="/server-config.js"{let _=request.respond(response(format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{},testEdition:{}}};",config.offline_workstation,cfg!(feature="test-edition")).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
+    if path=="/server-config.js"{let _=request.respond(response(browser_config(config).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
     let mut relative=path.trim_start_matches('/').to_string();
     if relative.is_empty()||relative=="index.html"||relative=="browser.html"{
         let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер занят.");return;}};
@@ -390,7 +397,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
     #[cfg(not(feature="test-edition"))]
     let Ok(mut bytes)=fs::read(&real)else{error(request,500,"Не удалось прочитать файл интерфейса.");return;};
     if relative=="browser-app.js"{
-        let mut script=format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{},testEdition:{}}};\n",config.offline_workstation,cfg!(feature="test-edition")).into_bytes();
+        let mut script=browser_config(config).into_bytes();script.push(10);
         script.append(&mut bytes);bytes=script;
     }else if relative=="index.html"{
         let html=String::from_utf8_lossy(&bytes).replace("</head>","<script defer src=\"/server-config.js\"></script></head>");
@@ -403,11 +410,18 @@ pub fn run(root:&Path,config:Config,stop:Arc<AtomicBool>)->Result<(),String>{
     run_with_ready(root,config,stop,"console",None)
 }
 pub fn run_with_ready(root:&Path,config:Config,stop:Arc<AtomicBool>,mode:&str,ready:Option<std::sync::mpsc::Sender<()>>)->Result<(),String>{
+    run_bound(root,config,stop,mode,ready,None)
+}
+pub fn run_bound(root:&Path,config:Config,stop:Arc<AtomicBool>,mode:&str,ready:Option<std::sync::mpsc::Sender<()>>,listener:Option<std::net::TcpListener>)->Result<(),String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;config.validate()?;config.prepare_tls(&root)?;
     let state=Host::open(&root,&config)?;
     let legacy=root.join("frontend").join("ui").join("db-exchange.js");
     if !cfg!(feature="test-edition") && !legacy.is_file(){return Err(format!("В поставке отсутствует файл интерфейса: {}. Распакуйте готовый серверный ZIP целиком.",legacy.display()));}
-    let server=if config.tls{Server::https(&config.listen,SslConfig{certificate:fs::read(config::inside(&root,&config.certificate)?).map_err(|e|e.to_string())?,private_key:fs::read(config::inside(&root,&config.private_key)?).map_err(|e|e.to_string())?})}else{Server::http(&config.listen)}.map_err(|e|format!("Не удалось открыть {}: {e}. Проверьте, не занят ли порт.",config.listen))?;
+    let server=if let Some(socket)=listener{
+        let addr=socket.local_addr().map_err(|e|e.to_string())?;
+        if config.tls || !addr.ip().is_loopback() || addr.to_string()!=config.listen {return Err("Неверный локальный адрес.".into())}
+        Server::from_listener(socket,None)
+    }else if config.tls{Server::https(&config.listen,SslConfig{certificate:fs::read(config::inside(&root,&config.certificate)?).map_err(|e|e.to_string())?,private_key:fs::read(config::inside(&root,&config.private_key)?).map_err(|e|e.to_string())?})}else{Server::http(&config.listen)}.map_err(|e|format!("Не удалось открыть {}: {e}. Проверьте, не занят ли порт.",config.listen))?;
     let runtime=Arc::new(crate::launcher::Runtime::create(&root,&config,mode)?);
     if let Some(ready)=ready { let _=ready.send(()); }
     let state=Arc::new(Mutex::new(state));let workers=Arc::new(AtomicUsize::new(0));let mut handles=Vec::new();
