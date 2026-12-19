@@ -183,7 +183,7 @@ jobs:
         env:
           OPENSSL_NO_VENDOR: '1'
         run: |
-          cargo test --locked --manifest-path server/Cargo.toml -- project_sync::tests completed_child_roundtrip_db_and_pcdb_into_existing_server
+          cargo test --locked --manifest-path server/Cargo.toml -- project_sync::tests completed_child_roundtrip_db_and_pcdb_into_existing_server two_independent_desktop_projects
       - name: Prepare offline migration tests without databases
         run: |
           cp "$(find server/target/debug -name 'production_cycle_server-*' -type f -executable -print -quit)" migration-tests

@@ -1540,7 +1540,7 @@ mod exchange_tests {
         let mut original=sample();
         original.stages[0].status=crate::production::StageStatus::Done;
         for _ in 0..2 {
-            let evidence=serde_json::from_value(json!({"documentType":"Акт","documentReference":"№ 1",
+            let evidence=serde_json::from_value(json!({"documentType":"Акт приёмки","documentReference":"№ 1",
                 "comment":"Принято","stageUids":["S1"]})).unwrap();
             src.save_signed_snapshot(&original,signer.id,PIN,"Самостоятельный проект",Some(evidence)).unwrap();
         }
