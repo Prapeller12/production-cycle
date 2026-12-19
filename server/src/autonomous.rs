@@ -11,31 +11,37 @@ const DATA:&str="data";
 
 #[cfg(windows)]
 fn local_profile() -> Result<PathBuf,String> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
-    #[repr(C)]
-    struct Guid { a:u32, b:u16, c:u16, d:[u8;8] }
-    const LOCAL:Guid=Guid{a:0xF1B32785,b:0x6FBA,c:0x4FCF,d:[0x9D,0x55,0x7B,0x8E,0x7F,0x15,0x70,0x91]};
-    #[link(name="shell32")]
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    #[link(name="kernel32")]
     extern "system" {
-        fn SHGetKnownFolderPath(id:*const Guid,flags:u32,token:isize,path:*mut *mut u16)->i32;
+        fn GetCurrentProcess()->isize;
+        fn CloseHandle(handle:isize)->i32;
     }
-    #[link(name="ole32")]
-    extern "system" {fn CoTaskMemFree(memory:*mut std::ffi::c_void);}
-    let mut buf=ptr::null_mut();
-    let hr=unsafe{SHGetKnownFolderPath(&LOCAL,0,0,&mut buf)};
-    if hr<0 || buf.is_null() {
-        unsafe { CoTaskMemFree(buf.cast()); }
-        return Err(format!("Не удалось определить локальную папку пользователя Windows ({hr:#x})."));
+    #[link(name="advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process:isize,rights:u32,token:*mut isize)->i32;
     }
-    // SHGetKnownFolderPath returns a null-terminated UTF-16 string owned by the caller.
-    let result=unsafe{
-        let mut len=0;
-        while *buf.add(len)!=0 {len+=1}
-        let value=OsString::from_wide(std::slice::from_raw_parts(buf,len));
-        CoTaskMemFree(buf.cast());
-        PathBuf::from(value)
-    };
-    Ok(result)
+    #[link(name="userenv")]
+    extern "system" {
+        fn GetUserProfileDirectoryW(token:isize,directory:*mut u16,size:*mut u32)->i32;
+    }
+    // Resolve the account from the process, even for Run as different user.
+    // The launcher's USERPROFILE/LOCALAPPDATA may belong to a different login.
+    const TOKEN_QUERY:u32=0x0008;
+    let mut token=0;
+    if unsafe{OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&mut token)}==0{
+        return Err(format!("Не удалось определить пользователя Windows. {}",std::io::Error::last_os_error()));
+    }
+    let mut directory=vec![0u16;32768];
+    let mut size=directory.len() as u32;
+    let ok=unsafe{GetUserProfileDirectoryW(token,directory.as_mut_ptr(),&mut size)};
+    let error=std::io::Error::last_os_error();
+    unsafe {CloseHandle(token);}
+    let end=directory.iter().position(|&v|v==0).unwrap_or(0);
+    if ok==0 || end==0 {return Err(format!("Не удалось открыть профиль пользователя Windows. {error}"))}
+    let base=PathBuf::from(OsString::from_wide(&directory[..end]));
+    if !base.is_absolute() {return Err("Требуется локальный профиль Windows.".into())}
+    Ok(base)
 }
 #[cfg(not(windows))]
 fn local_profile()->Result<PathBuf,String>{
@@ -45,7 +51,7 @@ fn local_profile()->Result<PathBuf,String>{
 fn prepare(base:&Path)->Result<PathBuf,String>{
     let mut current=base.canonicalize().map_err(|e|config::io_error("Недоступна папка Windows",base,e))?;
     if !config::local_path(&current){return Err("Для данных требуется локальный диск этого компьютера.".into())}
-    for dir in ["ProductionCycle","Autonomous",DATA] {
+    for dir in ["AppData","Local","ProductionCycle","Autonomous",DATA] {
         let next=current.join(dir);
         if !next.try_exists().map_err(|e|e.to_string())? {
             if let Err(e)=fs::create_dir(&next) {
@@ -164,7 +170,7 @@ mod tests{
     fn autonomous_refuses_redirected_directories(){
         let a=tempfile::tempdir().unwrap();
         let b=tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(b.path(),a.path().join("ProductionCycle")).unwrap();
+        std::os::unix::fs::symlink(b.path(),a.path().join("AppData")).unwrap();
         assert!(prepare(a.path()).is_err());assert!(!b.path().join("Autonomous").exists());
     }
 }

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:sleep}=require('node:timers/promises');
 const [kit,name,proof]=process.argv.slice(2);
-const data=path.join(process.env.LOCALAPPDATA,'ProductionCycle','Autonomous','data');
+const data=path.join(process.env.USERPROFILE,'AppData','Local','ProductionCycle','Autonomous','data');
 const runtime=path.join(data,'running.json');
 const exe=path.join(kit,'ProductionCycle.exe');
 const other=path.join(path.dirname(kit),'Путь с пробелом ПК','Копия программы.exe');
@@ -61,7 +61,16 @@ async function run(){
   const original=snapshotFiles();
   assert.deepEqual(original,['BUILD.txt','ProductionCycle.exe','Stop.cmd','КАК ЗАПУСТИТЬ.txt'].sort());
   const puppeteer=await import('puppeteer-core');
-  browser=await puppeteer.launch({executablePath:process.env['PC_'+name.toUpperCase()],browser:name==='firefox'?'firefox':'chrome',headless:true,timeout:60000,args:name==='firefox'?[]:['--no-first-run','--disable-sync','--no-default-browser-check']});
+  const binary=process.env['PC_'+name.toUpperCase()];
+  assert.ok(binary&&fs.existsSync(binary),'Missing requested Windows browser '+name);
+  if(name==='yandex'){
+    const temp=process.env.RUNNER_TEMP,downloads=path.join(temp,'standalone-downloads');
+    fs.mkdirSync(downloads,{recursive:true});
+    try{browser=await require('./yandex.cjs').launchYandexWindow(puppeteer,binary,temp,downloads,'about:blank')}
+    catch(e){console.log('Yandex first window unavailable',e.message)}
+    if(!browser)try{browser=await puppeteer.launch({browser:'chrome',executablePath:binary,headless:true,pipe:true,ignoreDefaultArgs:['--hide-scrollbars'],waitForInitialPage:false,timeout:25000,protocolTimeout:25000,args:['--no-first-run','--disable-background-networking','--disable-sync']})}catch(e){console.log('Yandex startup retry',e.message)}
+  }
+  if(!browser)browser=await puppeteer.launch({executablePath:binary,browser:name==='firefox'?'firefox':'chrome',headless:true,waitForInitialPage:false,timeout:60000,args:name==='firefox'?[]:['--no-first-run','--disable-background-networking','--disable-sync','--no-default-browser-check']});
   console.log('Browser',await browser.version());
   await new Promise((resolve,reject)=>{blocker.once('error',reject);blocker.listen(18081,'127.0.0.1',resolve)});
   const first=await start(exe,['--serve']);
