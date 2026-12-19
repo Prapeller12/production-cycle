@@ -22,6 +22,7 @@ pub struct App {
     sessions: Sessions,
     data: PathBuf,
     limits: crate::pin_limit::Limits,
+    revisions: std::collections::HashMap<i64,String>,
 }
 struct Reply { value: Value, cookie: Option<String> }
 fn value<T: serde::Serialize>(value: T) -> Result<Reply, String> { Ok(Reply { value: serde_json::to_value(value).map_err(|e|e.to_string())?, cookie: None }) }
@@ -46,6 +47,12 @@ impl App {
             .ok_or_else(||"Профиль сеанса изменён. Войдите повторно.".into())
     }
     fn invoke(&mut self, command: &str, args: Value, token: &str, local: bool) -> Result<Reply, String> {
+        // All project writes run under this host's mutex. Invalidate on every
+        // write path, even if a partially completed operation returns an error.
+        if matches!(command,"audit_save_snapshot"|"audit_delete_project"|"audit_replace_dictionary_value"
+            |"exchange_sync_commit"|"exchange_bootstrap_commit"|"backup_restore") {
+            self.revisions.clear();
+        }
         if command.starts_with("exchange_") {return self.exchange(command,&args,token,local);}
         match command {
             "network_status" => {
@@ -62,6 +69,16 @@ impl App {
                                     let (profiles,addresses)=self.limits.summary();
                                     status["pinLimits"]=json!({"profiles":profiles,"addresses":addresses});
                                     status["onlineUserIds"] = json!(self.sessions.online_user_ids(&users));
+                                }
+                                if let Some(id)=args.get("watchProjectId").and_then(Value::as_i64).filter(|id|*id>0) {
+                                    if !self.revisions.contains_key(&id) {
+                                        if let Some(revision)=self.db.load_snapshot_by_id(id)
+                                            .map_err(|e|e.to_string())?.and_then(|p|p.base_revision) {
+                                            self.revisions.insert(id,revision);
+                                        }
+                                    }
+                                    status["watchedProjectId"]=json!(id);
+                                    status["currentRevision"]=json!(self.revisions.get(&id));
                                 }
                                 status["enterprise"]=json!(user.enterprise);
                                 status["displayName"]=json!(user.display_name);
@@ -189,13 +206,33 @@ impl App {
                 let session = format!("{:x}",Sha256::digest(token.as_bytes()));
                 let folder=self.data.join("drafts").join(current.id.to_string()).join(&session[..16]);
                 fs::create_dir_all(&folder).map_err(|e|config::io_error("Не удалось сохранить черновик",&folder,e))?;
-                let path=folder.join(snapshot.database_id.map(|id|id.to_string()).unwrap_or("new".into())+".json");
+                let filename=draft_name(snapshot.database_id,args.get("windowId"))?;
+                let path=folder.join(filename);
                 atomic_write(&path,&crate::vault::seal_draft(&serde_json::to_vec(&json!({"format":"production-cycle-browser-draft-v1","userId":current.id,"savedAt":chrono::Local::now().to_rfc3339(),"snapshot":snapshot})).map_err(|e|e.to_string())?)?)?;
                 value(json!({"location":"shared","savedAt":chrono::Local::now().to_rfc3339()}))
             }
             _ => Err("Неизвестная или запрещённая операция. Изменения базы требуют подписанного сохранения.".into()),
         }
     }
+}
+
+// A cookie identifies a session, not a tab. Keep earlier clients compatible.
+fn draft_name(id:Option<i64>,window:Option<&Value>)->Result<String,String>{
+    let project=id.map(|v|v.to_string()).unwrap_or_else(||"new".into());
+    let Some(window)=window else {return Ok(format!("{project}.json"))};
+    let key=window.as_str().filter(|k|k.len()==32&&k.bytes().all(|b|b.is_ascii_hexdigit()))
+        .ok_or("Некорректный идентификатор окна.")?;
+    Ok(format!("{project}-{}.json",key.to_ascii_lowercase()))
+}
+
+#[test]
+fn same_session_drafts_have_distinct_files_per_tab() {
+    let a=json!("12345678123456781234567812345678");
+    let b=json!("12345678123456781234567812345679");
+    assert_ne!(draft_name(Some(3),Some(&a)),draft_name(Some(3),Some(&b)));
+    assert_ne!(draft_name(None,Some(&a)),draft_name(None,Some(&b)));
+    assert_eq!(draft_name(Some(3),None).unwrap(),"3.json");
+    assert!(draft_name(Some(3),Some(&json!("../other"))).is_err());
 }
 
 pub(crate) fn atomic_write(path:&Path,bytes:&[u8])->Result<(),String>{
@@ -327,21 +364,33 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
     }
     if request.method()!=&Method::Get && request.method()!=&Method::Head{error(request,405,"Метод не поддерживается.");return;}
     if path=="/health"{let _=request.respond(response(serde_json::to_vec(&runtime.health()).unwrap_or_default(),200,"application/json"));return;}
-    if path=="/server-config.js"{let _=request.respond(response(format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};",config.offline_workstation).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
+    if path=="/server-config.js"{let _=request.respond(response(format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{},testEdition:{}}};",config.offline_workstation,cfg!(feature="test-edition")).into_bytes(),200,"text/javascript; charset=utf-8"));return;}
     let mut relative=path.trim_start_matches('/').to_string();
     if relative.is_empty()||relative=="index.html"||relative=="browser.html"{
         let mut state=match host.lock(){Ok(v)=>v,Err(_)=>{error(request,503,"Сервер занят.");return;}};
         if state.app.is_none(){browser_vault::page(request,&mut state,local);return;}
-        relative=if root.join("frontend/browser.html").is_file(){"browser.html"}else{"index.html"}.into();
+        relative=if cfg!(feature="test-edition")||root.join("frontend/browser.html").is_file(){"browser.html"}else{"index.html"}.into();
     }
     if Path::new(&relative).components().any(|c|!matches!(c,Component::Normal(_)))||relative.contains('%')||relative.contains('\\'){error(request,404,"Файл не найден.");return;}
-    let frontend=root.join("frontend");let path=frontend.join(&relative);
-    let Some(real)=path.canonicalize().ok().filter(|p|p.starts_with(&frontend)&&p.is_file())else{error(request,404,"Файл не найден. Распакуйте серверный ZIP целиком.");return;};
+    #[cfg(not(feature="test-edition"))]
+    let real={
+        let frontend=root.join("frontend");
+        let Some(real)=frontend.join(&relative).canonicalize().ok().filter(|p|p.starts_with(&frontend)&&p.is_file())else{
+            error(request,404,"Файл не найден. Распакуйте серверный ZIP целиком.");return;
+        };
+        real
+    };
+    #[cfg(not(feature="test-edition"))]
     let extension=real.extension().and_then(|x|x.to_str()).unwrap_or("");
+    #[cfg(feature="test-edition")]
+    let extension=Path::new(&relative).extension().and_then(|x|x.to_str()).unwrap_or("");
     let mime=match extension{"html"=>"text/html; charset=utf-8","js"=>"text/javascript; charset=utf-8","css"=>"text/css; charset=utf-8","json"=>"application/json; charset=utf-8","svg"=>"image/svg+xml","woff2"=>"font/woff2","woff"=>"font/woff","png"=>"image/png",_=>{error(request,404,"Файл не найден.");return;}};
+    #[cfg(feature="test-edition")]
+    let Some(mut bytes)=crate::bundled::asset(&relative).map(|x|x.to_vec()) else {error(request,404,"Файл не найден.");return;};
+    #[cfg(not(feature="test-edition"))]
     let Ok(mut bytes)=fs::read(&real)else{error(request,500,"Не удалось прочитать файл интерфейса.");return;};
     if relative=="browser-app.js"{
-        let mut script=format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{}}};\n",config.offline_workstation).into_bytes();
+        let mut script=format!("window.__PRODUCTION_SERVER__={{enabled:true,offline:{},testEdition:{}}};\n",config.offline_workstation,cfg!(feature="test-edition")).into_bytes();
         script.append(&mut bytes);bytes=script;
     }else if relative=="index.html"{
         let html=String::from_utf8_lossy(&bytes).replace("</head>","<script defer src=\"/server-config.js\"></script></head>");
@@ -357,7 +406,7 @@ pub fn run_with_ready(root:&Path,config:Config,stop:Arc<AtomicBool>,mode:&str,re
     let root=root.canonicalize().map_err(|e|e.to_string())?;config.validate()?;config.prepare_tls(&root)?;
     let state=Host::open(&root,&config)?;
     let legacy=root.join("frontend").join("ui").join("db-exchange.js");
-    if !legacy.is_file(){return Err(format!("В поставке отсутствует файл интерфейса: {}. Распакуйте готовый серверный ZIP целиком.",legacy.display()));}
+    if !cfg!(feature="test-edition") && !legacy.is_file(){return Err(format!("В поставке отсутствует файл интерфейса: {}. Распакуйте готовый серверный ZIP целиком.",legacy.display()));}
     let server=if config.tls{Server::https(&config.listen,SslConfig{certificate:fs::read(config::inside(&root,&config.certificate)?).map_err(|e|e.to_string())?,private_key:fs::read(config::inside(&root,&config.private_key)?).map_err(|e|e.to_string())?})}else{Server::http(&config.listen)}.map_err(|e|format!("Не удалось открыть {}: {e}. Проверьте, не занят ли порт.",config.listen))?;
     let runtime=Arc::new(crate::launcher::Runtime::create(&root,&config,mode)?);
     if let Some(ready)=ready { let _=ready.send(()); }

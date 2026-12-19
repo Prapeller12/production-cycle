@@ -1,6 +1,10 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(feature="test-edition")]
+mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/test_assets.rs"));
+}
 mod sessions;
 mod pin_limit;
 mod split_store;
@@ -46,12 +50,19 @@ fn main() {
 
 fn entry() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
+    // The isolated EXE may not be redirected to a production root, config or service.
+    if cfg!(feature="test-edition") && args.iter().skip(1).any(|x| !matches!(x.as_str(),"--serve"|"--stop"|"--check")) {
+        return Err("Тестовая версия запускается только на этом ПК из своей папки.".into());
+    }
     if args.iter().any(|a| a == "--service") { return service::dispatch(); }
     let root = args.windows(2).find(|a| a[0] == "--root")
         .map(|a| PathBuf::from(&a[1]))
         .unwrap_or(std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("Нет папки EXE")?.to_path_buf());
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    #[cfg(not(feature="test-edition"))]
     let mut config = config::Config::load(&root)?;
+    #[cfg(feature="test-edition")]
+    let mut config = config::Config::local_test(&root)?;
     if args.iter().any(|arg|arg=="--offline-workstation"){
         config.listen="127.0.0.1:8081".into();
         config.public_url="http://127.0.0.1:8081".into();

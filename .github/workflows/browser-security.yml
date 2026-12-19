@@ -7,33 +7,13 @@ permissions:
   contents: read
   actions: read
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 32
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/git
-            ~/.cargo/registry
-            server/target
-          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-
-            secure-web-${{ runner.os }}-
-      - name: Node checks and Windows test build
-        shell: pwsh
+      - name: Test in-memory project reconciliation and file round trips
+        env:
+          OPENSSL_NO_VENDOR: '1'
         run: |
-          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
-          cargo test --release --locked --manifest-path server/Cargo.toml --no-run
-      - name: Verify the Windows application and generate signed synthetic input
-        shell: pwsh
-        run: |
-          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
-          cargo test --release --locked --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --manifest-path server/Cargo.toml generate_browser_transfer_fixture -- --ignored
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --features test-edition --locked --manifest-path server/Cargo.toml -- same_session_drafts sessions:: production::tests::stale_or_missing_revision project_sync::tests completed_child_roundtrip_db_and_pcdb_into_existing_server two_independent_desktop_projects

@@ -61,6 +61,23 @@ pub fn lock_data(directory: &Path) -> Result<File, String> {
 }
 
 impl Config {
+    #[cfg(feature="test-edition")]
+    pub fn local_test(root:&Path) -> Result<Self,String> {
+        if !local_path(root) {return Err("Распакуйте тестовую программу на локальный диск ПК.".into());}
+        let mut c: Self = serde_json::from_str(include_str!("../../config/server.json")).map_err(|e|e.to_string())?;
+        c.listen = "127.0.0.1:18080".to_owned();
+        c.public_url = format!("http://{}",c.listen);
+        c.data_directory = "test-data".to_owned();
+        c.offline_workstation = false;
+        c.tls = false;
+        // Never use a folder redirected to a production store.
+        let data=root.join(&c.data_directory);
+        if data.try_exists().map_err(|e|e.to_string())? && data.canonicalize().map_err(|e|e.to_string())?!=data {
+            return Err("Папка test-data должна находиться рядом с тестовой программой без перенаправлений.".into());
+        }
+        c.validate()?;
+        Ok(c)
+    }
     pub fn load(root: &Path) -> Result<Self, String> {
         let root = root.canonicalize().map_err(|e| io_error("Не удалось открыть серверную папку", root, e))?;
         if !local_path(&root) { return Err("Сервер нужно запускать с локального диска сервера, а не по UNC или с подключённого сетевого диска.".into()); }
