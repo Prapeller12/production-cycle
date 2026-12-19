@@ -24,6 +24,20 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   await click(page,'#registryTab');
   await page.evaluate(()=>document.querySelector('details.more-actions').open=true);await click(page,'#importBtn');
   await click(page,'#xdbImportTab');
+  // A previously issued copy may be compared without authorizing a replay.
+  const old=path.join(temp,'comparison-'+name+'.db');
+  fs.copyFileSync(path.join(fixtures,'newer.db'),old);
+  execFileSync('python',['-c',"import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"update production_cycle set updated_at='2026-01-02T00:00:00Z'\"); c.execute(\"update production_stage set updated_at='2026-01-02T00:00:00Z'\"); c.commit(); c.close()",old]);
+  await (await page.$('#xdbFile')).uploadFile(old);
+  await click(page,'#xdbInspect');
+  await page.waitForSelector('[data-compare-only]');
+  assert.match(await page.$eval('[data-compare-only]',el=>el.textContent),/Требуют проверки — 3/);
+  assert.equal(await page.$$eval('[data-locate-stage]',items=>items.length),2);
+  assert.equal(await page.$eval('#xdbGo',el=>el.disabled),true);
+  await click(page,'[data-locate-stage]');
+  await page.waitForSelector('#treeBody tr.deadline-focus');
+  await page.evaluate(()=>document.querySelector('details.more-actions').open=true);
+  await click(page,'#importBtn');await click(page,'#xdbImportTab');
   await (await page.$('#xdbFile')).uploadFile(full);
   await click(page,'#xdbInspect');
   await page.waitForSelector('[data-trust]');

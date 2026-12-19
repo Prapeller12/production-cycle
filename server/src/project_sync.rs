@@ -68,7 +68,7 @@ struct Summary {
     new_projects:usize, updated_projects:usize, added_stages:usize, updated_stages:usize,
     retained_done:usize, unchanged_projects:usize, skipped:Vec<String>,
     source_done:usize, already_done:usize, imported_done:usize, skipped_done:usize,
-    review_done:Vec<Review>, blocked_done:Vec<String>,
+    review_done:Vec<Review>, blocked_done:Vec<String>, differences:Vec<Value>,
 }
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
@@ -173,7 +173,9 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
     for e in &local{for h in &e.hashes{hash_ids.entry(h).or_default().insert(e.id);}}
     let mut summary=Summary::default();let mut writes=Vec::new();let mut occupied=BTreeSet::new();let mut revisions=Vec::new();
     for s in incoming.iter().filter(|p|!p.removed){
-        let label=format!("{} · {}",s.order,s.name);
+        let label=if sources[&key(s)]>1 {
+            format!("{} · {} · проект № {} в файле",s.order,s.name,s.id)
+        } else {format!("{} · {}",s.order,s.name)};
         let from=snapshot(src,s.id)?;
         let completed=done_count(&from);
         summary.source_done+=completed;
@@ -198,7 +200,8 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
             let numbers:BTreeMap<_,_>=current.stages.iter().map(|x|(x.seq,x)).collect();
             for stage in from.stages.iter().filter(|x|x.status==StageStatus::Done) {
                 let name=format!("{label} · № {} · {}",stage.seq,stage.title);
-                let reason=match lookup.get(stage.uid.as_str()).or_else(||numbers.get(&stage.seq)) {
+                let target=lookup.get(stage.uid.as_str()).or_else(||numbers.get(&stage.seq));
+                let reason=match target {
                     None=>"этап не найден",
                     Some(x) if x.seq!=stage.seq || x.title.trim()!=stage.title.trim() || x.parent_uid!=stage.parent_uid
                         =>"различается номер, название или подчинённость",
@@ -207,7 +210,13 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
                     Some(x) if x.status==StageStatus::Hold=>"на сервере «Приостановлено»",
                     Some(_)=>"на сервере «Не начато»",
                 };
-                summary.blocked_done.push(format!("{name} — {reason}"));
+                let detail=format!("{name} — {reason}");
+                if let Some(x)=target.filter(|x|x.uid==stage.uid && x.seq==stage.seq && x.title.trim()==stage.title.trim()
+                        && x.parent_uid==stage.parent_uid) {
+                    summary.differences.push(json!({"projectId":d.id,"stageUid":x.uid,"label":detail}));
+                } else {
+                    summary.blocked_done.push(detail);
+                }
                 summary.skipped_done+=1;
             }
             continue

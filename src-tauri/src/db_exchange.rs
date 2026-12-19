@@ -1534,6 +1534,34 @@ mod exchange_tests {
 
     #[cfg(feature="server")]
     #[test]
+    fn two_independent_desktop_projects_with_same_label_and_uids_remain_separate() {
+        let src=ProductionDb::memory().unwrap();
+        let signer=operator(&src,"Источник","admin",None);
+        let mut original=sample();
+        original.stages[0].status=crate::production::StageStatus::Done;
+        for _ in 0..2 {
+            let evidence=serde_json::from_value(json!({"documentType":"Акт","documentReference":"№ 1",
+                "comment":"Принято","stageUids":["S1"]})).unwrap();
+            src.save_signed_snapshot(&original,signer.id,PIN,"Самостоятельный проект",Some(evidence)).unwrap();
+        }
+        let data=B64.encode(src.conn.lock().unwrap().serialize(rusqlite::MAIN_DB).unwrap().to_vec());
+        let dst=ProductionDb::memory().unwrap();
+        let admin=operator(&dst,"Получатель","admin",None);
+        let plan=crate::project_sync::inspect(&dst,&admin,data.clone(),String::new()).unwrap();
+        assert_eq!(plan["summary"]["newProjects"],2);
+        assert_eq!(plan["summary"]["importedDone"],2);
+        let approval=Some((plan["token"].as_str().unwrap().to_string(),PIN.into(),"Два проекта".into(),true,vec![]));
+        crate::project_sync::run(&dst,&admin,data.clone(),String::new(),approval).unwrap();
+        let projects=dst.list_projects().unwrap();
+        assert_eq!(projects.len(),2);
+        assert!(projects.iter().all(|p|p.done_count==1));
+        let check=crate::project_sync::inspect(&dst,&admin,data,String::new()).unwrap();
+        assert_eq!(check["readOnly"],true);
+        assert_eq!(check["summary"]["alreadyDone"],2);
+    }
+
+    #[cfg(feature="server")]
+    #[test]
     #[ignore = "offline read-only external database, in-memory destination"]
     fn local_legacy_statuses() {
         let path=std::env::var("CYCLE_TEST_LEGACY").unwrap();

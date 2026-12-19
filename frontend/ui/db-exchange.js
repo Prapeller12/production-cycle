@@ -173,8 +173,14 @@
           el('p','В файле — '+s.sourceDone+' · Совпало — '+s.alreadyDone+' · Требуют проверки — '+s.skippedDone),
           el('p','Файл — '+localTime(result.sourceTime)+'. Сервер — '+localTime(result.targetTime)+'.'));
         for(const issue of [...s.skipped,...s.blockedDone])info.append(el('p',issue));
+        for(const row of s.differences||[]){
+          const item=el('p',row.label+' '),open=el('button','Найти в реестре');
+          open.type='button';open.className='btn small';open.dataset.locateStage='1';
+          open.onclick=()=>document.dispatchEvent(new CustomEvent('production-locate-stage',{detail:row}));
+          item.append(open);info.append(item);
+        }
         if(s.skippedDone)info.append(el('p','Для обновления выберите более свежую базу или проверьте указанные этапы в реестре и подтвердите выполнение по документам.'));
-        box.append(info);status('Файл не новее рабочей базы. Сравнение завершено. Изменений нет.');
+        box.append(info);status('Файл не новее рабочей базы. Сверка завершена. Запись отключена.');
         $('Go').disabled=true;return;
       }
       box.append(el('p','Последние изменения в файле — '+localTime(result.sourceTime)+'. В системе — '+localTime(result.targetTime)+'.'),
