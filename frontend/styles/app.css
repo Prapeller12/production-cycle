@@ -123,3 +123,61 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
   .import-preview-table th{background:#f1f5f9;font-weight:700}
   .legacy-ie .project-search-main input{flex:1 1 auto;width:50%}
 }
+
+.db-exchange {display:grid;gap:14px}
+.db-exchange [hidden] {display:none!important}
+.db-exchange label:not(.checkline) {display:grid;gap:5px;margin:6px 0}
+.db-exchange small {color:var(--muted,#52616d)}
+.db-exchange fieldset {border:1px solid #d5dadc;border-radius:8px;padding:10px 14px}
+.db-exchange .checkline {display:flex;align-items:center;gap:8px;margin:5px 0}
+.db-exchange .checkline input {width:auto}
+.db-exchange #xdbStatus,.db-exchange pre {white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}
+.db-exchange #xdbStatus {font-weight:600}
+.db-exchange details {padding:8px 0}
+.db-exchange summary {cursor:pointer}
+.db-exchange button {margin:3px}
+
+.hierarchy-switch{display:inline-flex;align-items:center;gap:6px;padding:4px 0;color:#3a4854;font-size:12px;white-space:nowrap;cursor:pointer}.hierarchy-switch input[type="checkbox"]{width:16px;height:16px;margin:0;accent-color:#245fae}
+#personalPinError:not(:empty){margin-top:8px;color:#a92122}
+
+#xdbFooter [hidden]{display:none!important}
+#xdbStatusHome{display:contents}
+#xdbGoHome:empty{display:none}
+#xdbFooter.exchange-update-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#xdbFooter.exchange-update-footer #xdbStatus{flex:1 1 240px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+@media(max-width:800px){
+  #xdbFooter.exchange-update-footer #xdbStatus{flex-basis:100%;text-align:left}
+  #xdbFooter.exchange-update-footer .btn{width:auto;flex:1 1 auto}
+}
+
+#showDoneStages{border:1px solid #9bcfbb;font-family:inherit;background:#e7f6ed;color:#116544;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#showDoneStages:disabled{opacity:.8;cursor:default;text-decoration:none}
+#showDoneStages[aria-pressed="true"],#showDoneStages:enabled:hover{color:white;background:#116544}
+.stage-filter-hint{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:8px 14px;color:#445367;font-size:13px;background:#f5f8fb}
+.stage-filter-hint[hidden]{display:none!important}
+.completion-transfer{margin:10px 0;padding:12px 16px;line-height:1.4;overflow-wrap:anywhere;border:1px solid #bfdfd3;border-radius:10px;background:#f2faf7;color:#153d37}
+.completion-transfer p{margin:6px 0}
+.completion-transfer summary{font-weight:600}
+.completion-review{max-height:28vh;overflow:auto;padding-right:8px}
+.completion-review .checkline{cursor:pointer;padding:7px 0;border-top:1px solid #cee5dc}
+.completion-review input[type=checkbox]{flex:0 0 18px;height:18px;accent-color:#156649}
+.completion-review small{display:block;margin-top:4px}
+
+#testEditionNotice:not([hidden]){text-align:center;background:#713f12;color:white;font:700 13px/1.45 "Golos Text",sans-serif;padding:5px 10px;letter-spacing:.04em}
+.project-version-notice:not([hidden]){display:flex;align-items:center;gap:8px 14px;justify-content:space-between;flex-wrap:wrap;padding:12px 16px;background:#fff7e0;color:#74410a;border:1px solid #d7a551;border-radius:12px;margin:6px 0 14px;line-height:1.45}
+.project-version-notice span{flex:1 1 280px}
+#refreshProjectVersion:not([hidden]){background:#70450c;color:white;white-space:normal}
+#testEditionNotice[hidden],.project-version-notice[hidden],#refreshProjectVersion[hidden]{display:none!important}
+@media print{#testEditionNotice,.project-version-notice{display:none!important}}
+
+#autonomousNotice:not([hidden]){background:#e1f2ee;color:#0f4f46;display:flex;align-items:center;gap:12px;padding:6px clamp(14px,3vw,40px);font-size:13px;line-height:1.35;border-bottom:1px solid #c7e5dd}
+.local-mode-label{font-weight:700;display:inline-flex;align-items:center;gap:7px}
+#localHelpOpen{margin-left:auto;border:0;padding:3px;background:none;font:inherit;font-weight:600;cursor:pointer;color:inherit;text-decoration:underline;text-underline-offset:3px}
+#localHelp{border:0;border-radius:18px;color:#1c2937;width:min(520px,94vw);max-height:90vh;padding:22px 24px;font-size:15px;line-height:1.45}
+#localHelp h2{font-size:21px;margin:0}
+#localHelp p{margin:13px 0 6px}
+#localHelp code{display:block;padding:9px 12px;background:#eef5f4;border-radius:6px;overflow-wrap:anywhere;font-size:13px}
+#localHelp form{text-align:right;margin-top:16px}
+#localHelp::backdrop{background:rgba(21,31,40,.5)}
+@media(max-width:680px){.local-mode-text{display:none}#autonomousNotice:not([hidden]){gap:6px;font-size:12px}}
+@media print{#autonomousNotice:not([hidden]),#localHelp{display:none!important}}

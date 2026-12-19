@@ -8,6 +8,8 @@ use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, Ipv4Addr, Ipv
 #[derive(Serialize, Deserialize)]
 pub struct Runtime {
     pub pid: u32,
+    #[cfg(feature="autonomous")]
+    pub port: u16,
     pub token: String,
     pub mode: String,
     pub instance: String,
@@ -24,7 +26,10 @@ pub fn identity(root: &Path, config: &Config) -> String {
 impl Runtime {
     pub fn create(root: &Path, config: &Config, mode: &str) -> Result<Self, String> {
         let path = config::inside(root, &config.data_directory)?.join("running.json");
-        let value = Self { pid: std::process::id(), token: uuid::Uuid::new_v4().to_string(), mode: mode.into(), instance: identity(root, config), path };
+        let value = Self {
+            #[cfg(feature="autonomous")]
+            port: connection_address(config)?.port(),
+            pid: std::process::id(), token: uuid::Uuid::new_v4().to_string(), mode: mode.into(), instance: identity(root, config), path };
         let temporary = value.path.with_extension(format!("{}.tmp", value.token));
         let result = (|| {
             let mut options = fs::OpenOptions::new(); options.create_new(true).write(true);
@@ -71,17 +76,20 @@ pub fn request(root: &Path, config: &Config, resource: &str, stop_token: Option<
     let host = if address.is_ipv4() { format!("127.0.0.1:{}", address.port()) } else { format!("[::1]:{}", address.port()) };
     let message = if let Some(token) = stop_token { format!("POST {resource} HTTP/1.1\r\nHost: {host}\r\nX-Production-Control: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") } else { format!("GET {resource} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n") };
     if config.tls {
+        use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
         let mut roots = rustls::RootCertStore::empty();
         let certificates = match fs::read(config::inside(root, &config.certificate)?) {
-            Ok(bytes) => rustls_pemfile::certs(&mut BufReader::new(bytes.as_slice())).map_err(|e| e.to_string())?,
-            Err(_) => vec![fs::read(root.join("server.cer")).map_err(|e| e.to_string())?],
+            Ok(bytes) => CertificateDer::pem_slice_iter(&bytes).collect::<Result<Vec<_>, _>>().map_err(|e|e.to_string())?,
+            Err(_) => vec![CertificateDer::from(fs::read(root.join("server.cer")).map_err(|e| e.to_string())?)],
         };
-        for bytes in certificates { roots.add(&rustls::Certificate(bytes)).map_err(|e| e.to_string())?; }
-        let tls = rustls::ClientConfig::builder().with_safe_defaults().with_root_certificates(roots).with_no_client_auth();
+        for bytes in certificates { roots.add(bytes).map_err(|e| e.to_string())?; }
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e|e.to_string())?
+            .with_root_certificates(roots).with_no_client_auth();
         let public = url::Url::parse(&config.public_url).map_err(|e| e.to_string())?;
-        // rustls 0.20 validates DNS SANs; generated certificates always include localhost.
-        let name = rustls::ServerName::try_from(if address.ip().is_loopback() { "localhost" } else { public.host_str().ok_or("Нет имени сервера")? }).map_err(|e| e.to_string())?;
-        let session = rustls::ClientConnection::new(Arc::new(tls), name).map_err(|e| e.to_string())?;
+        // Generated certificates always include localhost.
+        let name = ServerName::try_from(if address.ip().is_loopback() { "localhost" } else { public.host_str().ok_or("Нет имени сервера")? }).map_err(|e| e.to_string())?;
+        let session = rustls::ClientConnection::new(Arc::new(tls), name.to_owned()).map_err(|e| e.to_string())?;
         exchange(rustls::StreamOwned::new(session, stream), &message)
     } else { exchange(stream, &message) }
 }
@@ -132,18 +140,13 @@ pub fn stop(root: &Path, config: &Config) -> Result<(), String> {
 pub fn open_browser(config: &Config) -> Result<(), String> {
     let target = browser_url(config)?;
     #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        for variable in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-            if let Some(base) = std::env::var_os(variable) {
-                let exe = PathBuf::from(base).join("Microsoft/Edge/Application/msedge.exe");
-                if exe.is_file() { Command::new(exe).args(["--no-first-run", "--new-window", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().map_err(|e| e.to_string())?; return Ok(()); }
-            }
-        }
-        if let Some(base) = std::env::var_os("ProgramFiles") {
-            let exe = PathBuf::from(base).join("Internet Explorer/iexplore.exe");
-            if exe.is_file() { Command::new(exe).arg(&target).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().map_err(|e| e.to_string())?; return Ok(()); }
-        }
-        return Err(format!("Не найден установленный Edge или Internet Explorer 11. Откройте адрес вручную в установленном браузере: {target}"));
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name="shell32")]
+        extern "system" { fn ShellExecuteW(window:isize,verb:*const u16,file:*const u16,args:*const u16,dir:*const u16,show:i32)->isize; }
+        let url:Vec<u16>=std::ffi::OsStr::new(&target).encode_wide().chain(Some(0)).collect();
+        let result=unsafe{ShellExecuteW(0,std::ptr::null(),url.as_ptr(),std::ptr::null(),std::ptr::null(),1)};
+        if result<=32 {return Err(format!("Откройте адрес в браузере: {target}"));}
+        Ok(())
     }
     #[cfg(not(windows))] { Command::new("xdg-open").arg(target).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?; Ok(()) }
 }

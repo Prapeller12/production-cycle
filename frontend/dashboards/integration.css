@@ -20,3 +20,38 @@
  body.print-statistics #statisticsMount .pc-content{padding:0!important}
  body.print-statistics #statisticsMount .pc-cycle-tabs{display:none!important}
 }
+
+[data-pcd] {
+  --pc-band-0: #8090a3;
+  --pc-band-1: var(--pc-amber);
+  --pc-band-2: var(--pc-info, #4879b4);
+  --pc-band-3: var(--pc-green);
+}
+[data-pcd] .pc-readiness {display:flex;flex-wrap:wrap;align-items:center;gap:1.3em}
+[data-pcd] .pc-ring {
+  width:7em;height:7em;border-radius:50%;display:grid;place-items:center;flex:none;
+}
+[data-pcd] .pc-ring span {
+  display:grid;place-items:center;width:72%;height:72%;border-radius:50%;
+  background:var(--pc-surface);font-size:1.45em;font-weight:700;
+}
+[data-pcd] .pc-chart-legend, [data-pcd] .pc-age-bars, [data-pcd] .pc-mix-rows {
+  padding:0;margin:.6em 0;list-style:none;
+}
+[data-pcd] .pc-chart-legend li {display:grid;grid-template-columns:.65em 1fr auto;align-items:center;gap:.55em;padding:.25em 0}
+[data-pcd] .pc-swatch {width:.65em;height:.65em;border-radius:50%}
+[data-pcd] .pc-age-bars li {display:grid;grid-template-columns:minmax(5em,1fr) minmax(2em,2fr) auto;align-items:center;gap:.75em;margin:.75em 0}
+[data-pcd] .pc-age-track, [data-pcd] .pc-mix-track {display:flex;overflow:hidden;background:var(--pc-line);border-radius:4px;height:.65em}
+[data-pcd] .pc-age-track i {display:block;background:var(--pc-red)}
+[data-pcd] .pc-mix-rows li {padding:.6em 0}
+[data-pcd] .pc-mix-track {margin:.4em 0}
+[data-pcd] .pc-mix-values {display:flex;flex-wrap:wrap;gap:.25em 1.2em;font-size:.88em}
+[data-pcd] .pc-mix-values span {display:inline-flex;gap:.3em;align-items:center}
+[data-pcd] .pc-mix-values span::before {content:"";width:.55em;height:.55em;border-radius:50%}
+[data-pcd] .pc-mix-0, [data-pcd] .pc-mix-values span:nth-child(1)::before {background:var(--pc-green)}
+[data-pcd] .pc-mix-1, [data-pcd] .pc-mix-values span:nth-child(2)::before {background:var(--pc-band-2)}
+[data-pcd] .pc-mix-2, [data-pcd] .pc-mix-values span:nth-child(3)::before {background:var(--pc-red)}
+[data-pcd] .pc-mix-rows button {max-width:100%;overflow-wrap:anywhere}
+@media print {
+  [data-pcd] .pc-widget-body {-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}

@@ -1,0 +1,109 @@
+{
+  "package": "ProductionCycle_Security_Update_Windows_x64.zip",
+  "bytes": 5498242,
+  "sha256": "38cb4617284855a64c5c0290e8c331b03dfa25049bcba01aed33bf8a47e42264",
+  "exeSha256": "ef1493a7ee054ce4c0d2c3023f9d99df8953d3be371ebb80ff73604e25fc4966",
+  "files": [
+    "BUILD.txt",
+    "production-cycle-server.exe",
+    "frontend/browser.html",
+    "frontend/browser-app.js",
+    "frontend/index.html",
+    "frontend/services/backend.js",
+    "frontend/styles/user-administration.css",
+    "frontend/ui/app.js"
+  ],
+  "source": "b167b8e6aa6ccdc0fc3fbb28fa8a6dc9ef0c86c1",
+  "run": 49121152387,
+  "priorExeSha256": "585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32",
+  "frontendFilesCompared": 75,
+  "frontendFilesOnlyLineEndingChanges": [],
+  "embeddedAuthenticode": false,
+  "before": {
+    "lockfileEntries": 203,
+    "rustsecDatabaseCommit": "9af89d8dc6de67777f9d58b78106c8add835ea2b",
+    "advisoriesMatched": 10,
+    "warnings": {
+      "unmaintained": 3,
+      "yanked": 4
+    }
+  },
+  "after": {
+    "lockfileEntries": 205,
+    "rustsecDatabaseCommit": "9af89d8dc6de67777f9d58b78106c8add835ea2b",
+    "advisoriesMatched": 0,
+    "warnings": {
+      "unmaintained": 1
+    }
+  },
+  "sha256Files": {
+    "BUILD.txt": "14baac542f2b42b5771edcbfdd7e0a3e2f8025d779a8b125d2785746f9d7f5fb",
+    "production-cycle-server.exe": "ef1493a7ee054ce4c0d2c3023f9d99df8953d3be371ebb80ff73604e25fc4966",
+    "frontend/browser.html": "ffa5b4e7ad5c956e290afbb929b0ed92f677ea35c653d72cd69fb0a0ee7a2590",
+    "frontend/browser-app.js": "3eb022fd32b2e2dc2b1314853cbbd3316dc076ca20049a214a80e6e448f0d665",
+    "frontend/index.html": "6f06d66797cf8249aad319d1a88dd618f7f09339f861b9f99409697ac28b4a02",
+    "frontend/services/backend.js": "6c83211d5e2482a9c3f04e7753e7b976a2ee83e9a00a17e942bac651541eaf82",
+    "frontend/styles/user-administration.css": "21cfb541b9c4900c4299d9a061485f6f6c4f1045c8bb6727657954774f98945c",
+    "frontend/ui/app.js": "0fb0b51d73f160a6a7dd216835180e784ff0bcdb83d780c759daf03f4b244444"
+  },
+  "serverCargoLockSHA256": "7f4eff47cbbd8a2fb9b1407248bca210a075ab963e5fb94b57632c5344f87220",
+  "tests": {
+    "verifiedRun": 49122365788,
+    "verifiedCommit": "f601f253dcac7342b5baf0415c535f9350a5000a",
+    "windowsNode": {
+      "pass": 79,
+      "failed": 0,
+      "skipped": 0
+    },
+    "serverTests": {
+      "pass": 70,
+      "failed": 0,
+      "ignored": 4,
+      "ignoredFixtureGeneratorPassedSeparately": true,
+      "externalDataTestsNotRun": 3
+    },
+    "verifiedFiles": 8,
+    "upgrade": {
+      "projects": 3,
+      "stages": 100,
+      "users": 2,
+      "events": 3,
+      "priorBackupRestored": true,
+      "configurationAndKeyUnchanged": true,
+      "exportPermissions": true
+    },
+    "shortenedTimeoutTest": {
+      "idleExpired": true,
+      "activeExtended": true,
+      "absoluteExpired": true,
+      "reauthenticated": true
+    },
+    "browsers": [
+      "edge",
+      "chrome",
+      "firefox",
+      "yandex"
+    ],
+    "originalUpgradeFailure": "Unordered per-project chain head list compared by index. Verified the same package again with per-project hashes sorted, including a full comparison of all original stage records.",
+    "browserVersions": {
+      "edge": "158.0.4370.61",
+      "chrome": "158.0.8127.108",
+      "firefox": "161.0.1",
+      "yandex": "26.10.3.771"
+    },
+    "edgeGanttPDF": {
+      "A4": {
+        "pages": 4,
+        "chartBarsOrFills": 51,
+        "rows": 51,
+        "nativeEdgePdf": true
+      },
+      "A3": {
+        "pages": 3,
+        "chartBarsOrFills": 51,
+        "rows": 51,
+        "nativeEdgePdf": true
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+name: Windows launcher against released browser kit
+on:
+  push:
+    branches: [browser/windows-auto-start-20261130]
+    paths:
+      - 'scripts/browser/auto-start/**'
+      - 'tests/browser-parity/auto-start.py'
+      - '.github/workflows/windows-auto-start.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46363444781
+          github-token: ${{ github.token }}
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/verified-browser
+      - name: Run Windows PowerShell 5.1 and the original x64 server
+        shell: powershell
+        run: |
+          $kit = Get-ChildItem "$env:RUNNER_TEMP/verified-browser" -Filter '*.zip' -Recurse | Select-Object -First 1
+          if (!$kit) { throw 'Released kit missing' }
+          python -X utf8 tests/browser-parity/auto-start.py $kit.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

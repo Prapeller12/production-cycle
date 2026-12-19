@@ -44,8 +44,10 @@ impl Paths {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let direct = exe.parent().ok_or("Invalid application layout")?;
         let legacy = exe.parent().and_then(Path::parent).and_then(Path::parent);
-        let root = if direct.join("config/portable.json").is_file() { direct } else { legacy.filter(|p| p.join("config/portable.json").is_file()).ok_or("Invalid application layout: config/portable.json was not found beside the program")? }.canonicalize().map_err(|e| e.to_string())?;
-        let c: Config = serde_json::from_slice(&fs::read(root.join("config/portable.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let root = if direct.join("config/portable.json").is_file() { direct } else { legacy.filter(|p| p.join("config/portable.json").is_file()).ok_or("Рядом с EXE отсутствует config/portable.json. Распакуйте ZIP целиком в одну папку.")? }.canonicalize().map_err(|e| e.to_string())?;
+        let config_path=root.join("config/portable.json");
+        super::startup::detail("Конфигурация",&config_path.display().to_string());
+        let c: Config = serde_json::from_slice(&fs::read(&config_path).map_err(|e|format!("Не удалось прочитать {}: {e}",config_path.display()))?).map_err(|e|format!("Не удалось разобрать {}: {e}",config_path.display()))?;
         if c.technical_logging { return Err("Technical logging is not implemented in this prototype".into()); }
         let network_client=std::env::var_os("PRODUCTION_CYCLE_NETWORK_CLIENT").is_some();
         let recovery=std::env::var_os("PRODUCTION_CYCLE_NETWORK_RECOVERY").map(PathBuf::from);
@@ -61,7 +63,7 @@ impl Paths {
         for path in [&result.webview,&result.data,&result.recovery,&result.exports,&result.process_temp]{super::launch::probe_directory(path)?;}
         if !result.runtime.join("msedgewebview2.exe").is_file() { return Err("Missing bundled Fixed WebView2 Runtime. Extract the complete portable ZIP.".into()); }
         if [&result.runtime,&result.webview,&result.data,&result.recovery].iter().any(|path|!super::network::is_local_disk(path)) {return Err("WebView2, профиль или рабочая SQLite оказались на сетевом диске. Запуск остановлен до создания окна: нужна локальная копия клиента.".into());}
-        for relative in ["index.html","compat/browser-entry.js","services/browser-transport.js","config/contracts.js","config/import-template.js","domain/cycle.js","services/exchange.js","services/backend.js","services/project-file.js","ui/app.js","styles/app.css","styles/reference-theme.css","styles/report-print.css"]{
+        for relative in ["index.html","compat/browser-entry.js","services/browser-transport.js","config/contracts.js","config/import-template.js","domain/cycle.js","services/exchange.js","services/backend.js","services/project-file.js","ui/app.js","ui/db-exchange.js","styles/app.css","styles/reference-theme.css","styles/report-print.css"]{
             let path=result.frontend.join(relative);
             std::fs::File::open(&path).map_err(|e|super::launch::io_error("Недоступен обязательный файл интерфейса",&path,e))?;
         }

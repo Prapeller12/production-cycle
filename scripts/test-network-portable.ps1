@@ -14,7 +14,7 @@ foreach($required in @('production-cycle.exe','app/start.cmd','frontend/index.ht
   if(-not (Test-Path (Join-Path $root $required))){throw "Missing network package item: $required"}
 }
 $config=Get-Content (Join-Path $root 'config/network.json') -Raw | ConvertFrom-Json
-if(-not $config.enabled -or $config.maxClients -ne 3 -or $config.version -ne $Version){throw 'Invalid network configuration'}
+if(-not $config.enabled -or $config.maxClients -ne 15 -or $config.version -ne $Version){throw 'Invalid network configuration'}
 Add-Type @'
 using System;
 using System.Text;

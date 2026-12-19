@@ -23,7 +23,7 @@
     };
   }
 
-  function create({ $, backend, renderRows, currentUser, epoch, newUid, topicSaved }) {
+  function create({ $, backend, renderRows, currentUser, epoch, newUid, topicSaved, canDelete, hasOpenDraft, projectDeleted }) {
     const editor = $('catalogEditor'), list = $('projectsList'), filters = $('catalogFilters');
     const query = $('catalogQuery'), filter = $('catalogTopic'), notice = $('catalogNotice');
     let projects = [], topics = [], generation = 0, saving = false;
@@ -166,7 +166,60 @@
         if (isCurrent(ticket, session)) notify('Не удалось открыть проект. ' + error, 'err');
       }
     }
+    async function confirmDeletion(id) {
+      if (saving || !canDelete?.()) return;
+      const ticket = ++generation, session = epoch();
+      notify('Проверяем проект…');
+      try {
+        const source = await backend.loadById(id);
+        if (!isCurrent(ticket, session) || !canDelete()) return;
+        if (!source?.baseRevision) throw Error('Проект уже удалён или не найден.');
+        editor.innerHTML = '<form class="catalog-form" data-project-delete-form><h3 tabindex="-1">Удалить проект?</h3><p data-source></p>' +
+          '<p>Проект и все его этапы исчезнут из рабочего списка, отчётов и обмена. Закрывать этапы не требуется. Подписанная история останется в базе.</p>' +
+          (hasOpenDraft?.(id) ? '<p class="notice warn">Несохранённые изменения в открытом проекте будут сброшены.</p>' : '') +
+          '<label>Ваш PIN администратора<input name="pin" type="password" autocomplete="off" required></label>' +
+          '<div class="catalog-actions"><button type="button" class="btn" data-cancel>Отмена</button><button type="submit" class="btn danger-outline">Удалить проект</button></div></form>';
+        const form = editor.querySelector('form'), fields = form.elements;
+        editor.querySelector('[data-source]').textContent = 'Проект «' + source.project.name + '», заказ № ' + source.project.orderNo + ' · № ' + id;
+        filters.hidden = list.hidden = true;
+        editor.hidden = false;
+        notify('');
+        fields.pin.focus();
+        editor.querySelector('[data-cancel]').onclick = () => returnToList(id, 'delete');
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (saving || !isCurrent(ticket, session) || !canDelete()) return;
+          saving = true;
+          const pin = fields.pin.value;
+          for (const field of fields) field.disabled = true;
+          let result;
+          try {
+            result = await backend.deleteProject(id, source.baseRevision, pin);
+          } catch (error) {
+            if (isCurrent(ticket, session)) notify(String(error), 'err');
+            return;
+          } finally {
+            if (isCurrent(ticket, session)) {
+              fields.pin.value = '';
+              for (const field of fields) field.disabled = false;
+              saving = false;
+            }
+          }
+          if (!isCurrent(ticket, session)) return;
+          projectDeleted?.(id);
+          clear();
+          notify('Проект «' + source.project.name + '» удалён.' +
+            (result.backupWarning ? ' ' + result.backupWarning : ''), result.backupWarning ? 'warn' : 'ok');
+          await refresh();
+          if (session === epoch() && editor.hidden && $('projectsModal').classList.contains('open')) query.focus();
+        };
+      } catch (error) {
+        if (isCurrent(ticket, session)) notify('Не удалось подготовить удаление. ' + error, 'err');
+      }
+    }
     list.addEventListener('click', event => {
+      const remove = event.target.closest('[data-delete-project-id]');
+      if (remove) { void confirmDeletion(Number(remove.dataset.deleteProjectId)); return; }
       const button = event.target.closest('[data-copy-project-id],[data-topic-project-id]');
       if (button) void edit(Number(button.dataset.copyProjectId || button.dataset.topicProjectId), button.hasAttribute('data-copy-project-id'));
     });

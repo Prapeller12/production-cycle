@@ -2,6 +2,9 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions}, path::{Component, Path, PathBuf}, time::Duration};
 
+fn default_idle() -> u64 { 15 * 60 }
+fn default_lifetime() -> u64 { 8 * 60 * 60 }
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
@@ -13,8 +16,14 @@ pub struct Config {
     pub data_directory: String,
     pub max_clients: usize,
     pub session_timeout_seconds: u64,
+    #[serde(default = "default_idle")]
+    pub idle_timeout_seconds: u64,
+    #[serde(default = "default_lifetime")]
+    pub session_lifetime_seconds: u64,
     #[serde(default)]
     pub allow_insecure_lan: bool,
+    #[serde(default)]
+    pub offline_workstation: bool,
 }
 
 pub fn io_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
@@ -52,6 +61,23 @@ pub fn lock_data(directory: &Path) -> Result<File, String> {
 }
 
 impl Config {
+    #[cfg(feature="test-edition")]
+    pub fn local_test(root:&Path) -> Result<Self,String> {
+        if !local_path(root) {return Err("Распакуйте тестовую программу на локальный диск ПК.".into());}
+        let mut c: Self = serde_json::from_str(include_str!("../../config/server.json")).map_err(|e|e.to_string())?;
+        c.listen = "127.0.0.1:18080".to_owned();
+        c.public_url = format!("http://{}",c.listen);
+        c.data_directory = "test-data".to_owned();
+        c.offline_workstation = false;
+        c.tls = false;
+        // Never use a folder redirected to a production store.
+        let data=root.join(&c.data_directory);
+        if data.try_exists().map_err(|e|e.to_string())? && data.canonicalize().map_err(|e|e.to_string())?!=data {
+            return Err("Папка test-data должна находиться рядом с тестовой программой без перенаправлений.".into());
+        }
+        c.validate()?;
+        Ok(c)
+    }
     pub fn load(root: &Path) -> Result<Self, String> {
         let root = root.canonicalize().map_err(|e| io_error("Не удалось открыть серверную папку", root, e))?;
         if !local_path(&root) { return Err("Сервер нужно запускать с локального диска сервера, а не по UNC или с подключённого сетевого диска.".into()); }
@@ -71,11 +97,15 @@ impl Config {
             || public.query().is_some() || public.fragment().is_some() || public.port_or_known_default() != Some(listen.port()) {
             return Err("publicUrl должен задавать адрес сервера с тем же портом и протоколом, что listen/tls, без пути и пароля.".into());
         }
-        if !self.tls && !listen.ip().is_loopback() && !self.allow_insecure_lan {
-            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS; allowInsecureLan включается отдельно только для изолированной доверенной сети.".into());
+        if !self.tls && !listen.ip().is_loopback()  {
+            return Err("HTTP разрешён только на loopback. Для сетевого доступа настройте HTTPS.".into());
         }
-        if self.max_clients != 3 || !(30..=3600).contains(&self.session_timeout_seconds) {
-            return Err("maxClients должен быть 3, sessionTimeoutSeconds — от 30 до 3600.".into());
+        if !(1..=15).contains(&self.max_clients) || !(30..=3600).contains(&self.session_timeout_seconds) {
+            return Err("maxClients должен быть от 1 до 15, sessionTimeoutSeconds — от 30 до 3600.".into());
+        }
+        if !(60..=3600).contains(&self.idle_timeout_seconds)
+            || !(self.idle_timeout_seconds..=86400).contains(&self.session_lifetime_seconds) {
+            return Err("Проверьте время бездействия (60–3600 секунд) и срок сеанса (от времени бездействия до 86400 секунд).".into());
         }
         Ok(())
     }
@@ -86,11 +116,11 @@ impl Config {
         if cert.try_exists().map_err(|e| io_error("Не удалось проверить сертификат", &cert, e))?
             && key.try_exists().map_err(|e| io_error("Не удалось проверить ключ TLS", &key, e))? {
             let bytes = fs::read(&cert).map_err(|e| io_error("Не удалось прочитать сертификат", &cert, e))?;
-            let certificates = rustls_pemfile::certs(&mut std::io::BufReader::new(bytes.as_slice())).map_err(|e| e.to_string())?;
-            let public = certificates.first().ok_or("Файл certificate не содержит сертификат PEM")?;
+            use rustls::pki_types::{CertificateDer, pem::PemObject};
+            let public = CertificateDer::from_pem_slice(&bytes).map_err(|e|format!("Неверный сертификат PEM: {e}"))?;
             let exported = root.join("server.cer");
             // Service has read-only access to application files; --init exports before installation.
-            if fs::read(&exported).ok().as_deref() != Some(public.as_slice()) {
+            if fs::read(&exported).ok().as_deref() != Some(public.as_ref()) {
                 fs::write(exported, public).map_err(|e| e.to_string())?;
             }
             return Ok(());
@@ -115,29 +145,20 @@ impl Config {
         println!("Создан сертификат server.cer. Для штатного HTTPS установите доверие к нему на клиентских ПК либо используйте сертификат вашей организации.");
         Ok(())
     }
-    pub fn import_database(&self, root: &Path, source: &Path) -> Result<(), String> {
-        let dir = inside(root, &self.data_directory)?;
-        let _lock = lock_data(&dir)?;
-        let target = dir.join("production-cycle.db");
-        if target.try_exists().map_err(|e| e.to_string())? { return Err("Серверная база уже существует. Импорт не перезаписывает данные; используйте новую серверную папку.".into()); }
-        let source = source.canonicalize().map_err(|e| io_error("Не удалось открыть исходную базу", source, e))?;
-        let source_db = rusqlite::Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
-        let check: String = source_db.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-        if check != "ok" { return Err(format!("Исходная база не прошла проверку: {check}")); }
-        let temp = dir.join(format!("import-{}.db", uuid::Uuid::new_v4()));
-        let result = (|| {
-            let mut copy = rusqlite::Connection::open(&temp).map_err(|e| e.to_string())?;
-            rusqlite::backup::Backup::new(&source_db, &mut copy).map_err(|e| e.to_string())?
-                .run_to_completion(50, Duration::from_millis(10), None).map_err(|e| e.to_string())?;
-            drop(copy);
-            let db = crate::production::ProductionDb::open(&temp).map_err(|e| e.to_string())?;
-            let projects = db.list_projects().map_err(|e| e.to_string())?.len();
-            let users = db.list_audit_users()?.len(); drop(db);
-            fs::rename(&temp, &target).map_err(|e| io_error("Не удалось разместить серверную базу", &target, e))?;
-            println!("База перенесена. Проектов: {projects}; профилей: {users}. Исходная база сохранена без изменений.");
-            Ok(())
-        })();
-        if result.is_err() { let _ = fs::remove_file(&temp); }
-        result
+}
+
+#[cfg(test)]
+mod session_policy {
+    use super::*;
+    #[test]
+    fn old_config_gets_finite_idle_and_lifetime_limits() {
+        let mut cfg:Config=serde_json::from_str(include_str!("../../config/server.json")).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!((cfg.idle_timeout_seconds,cfg.session_lifetime_seconds),(900,28800));
+        cfg.session_lifetime_seconds=100;
+        assert!(cfg.validate().is_err());
+        cfg.session_lifetime_seconds=28800;
+        cfg.idle_timeout_seconds=0;
+        assert!(cfg.validate().is_err());
     }
 }

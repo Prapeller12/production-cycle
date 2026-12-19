@@ -69,6 +69,15 @@
     if(!native())throw Error('Управление пользователями доступно в Windows-приложении.');
     return invoke('audit_admin_update_user',{input});
   }
+  async function deleteProject(projectId,revision,pin){
+    return invoke('audit_delete_project',{projectId:Number(projectId),revision,pin});
+  }
+  async function deleteAuditUser(input){
+    return invoke('audit_admin_delete_user',{input});
+  }
+  async function changePersonalPin(currentPin,newPin){
+    return invoke('local_change_personal_pin',{currentPin,newPin});
+  }
   async function auditUserStatistics(targetUserId,adminUserId,adminPin,from=null,to=null,offset=0){
     if(!native())throw Error('Статистика пользователя доступна в Windows-приложении.');
     return invoke('audit_admin_user_statistics',{targetUserId:Number(targetUserId),adminUserId:Number(adminUserId),adminPin,from:from||null,to:to||null,offset:Number(offset)});
@@ -109,22 +118,38 @@
     if(!native())throw Error('Резервные копии доступны только в Windows-приложении.');
     return invoke('backup_create',{adminUserId:Number(adminUserId),adminPin});
   }
-  async function restoreBackup(fileName,adminUserId,adminPin){
+  async function restoreBackup(fileName,adminUserId,adminPin,expectedCreatedAt){
     if(!native())throw Error('Восстановление доступно только в Windows-приложении.');
-    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin});
+    return invoke('backup_restore',{fileName,adminUserId:Number(adminUserId),adminPin,expectedCreatedAt});
   }
-  async function networkStatus(){
+  // Do not use sessionStorage for this ID. Duplicating a tab may copy that storage.
+  let draftWindowId;
+  function currentWindowId(){
+    if(!draftWindowId){
+      const bytes=window.crypto.getRandomValues(new Uint8Array(16));
+      draftWindowId=Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+    }
+    return draftWindowId;
+  }
+  async function networkStatus(inputOwner=null,watchProjectId=null){
     if(!native())return {enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
-    const result=await invoke('network_status');
+    const args={};
+    if(window.ProductionServer){
+      if(Number.isSafeInteger(inputOwner))args.inputOwner=inputOwner;
+      if(Number.isSafeInteger(watchProjectId))args.watchProjectId=watchProjectId;
+    }
+    const result=await invoke('network_status',args);
     return result&&typeof result.enabled==='boolean'?result:{enabled:false,active:true,occupied:1,maximum:1,evictionRequested:false};
   }
   async function networkLogin(userId,pin){
     if(!native())return {state:'standalone',occupied:1,maximum:1};
     return invoke('network_login',{userId:userId!==null&&userId!==undefined&&String(userId).trim()!==''&&Number.isSafeInteger(Number(userId))&&Number(userId)>0?Number(userId):null,pin:String(pin||'')});
   }
-  async function networkSaveDraft(state){
+  async function networkSaveDraft(state,ownerId){
     if(!native())return {location:'standalone',savedAt:new Date().toISOString()};
-    return invoke('network_save_draft',{snapshot:toSnapshot(state)});
+    const args={snapshot:toSnapshot(state)};
+    if(window.ProductionServer){args.ownerId=ownerId;args.windowId=currentWindowId()}
+    return invoke('network_save_draft',args);
   }
   async function networkLogout(){
     if(!native())return true;
@@ -185,10 +210,13 @@
     };
   }
   async function saveStatisticsFile(name,text){if(!native())throw Error('Экспорт доступен в программе.');return invoke('save_statistics_file',{name,text});}
-  async function printStatistics(){if(!native())return window.print();return invoke('print_report');}
-  async function loadStatisticsPreferences(){if(!window.ProductionDesktop)throw Error('Персональные настройки доступны в текущем EXE.');return invoke('statistics_preferences_load');}
+  async function printStatistics(){
+    if(window.__TAURI__?.core?.invoke)return window.__TAURI__.core.invoke('print_report');
+    return window.print();
+  }
+  async function loadStatisticsPreferences(){if(!native())throw Error('Для персональных настроек нужен вход в программу.');return invoke('statistics_preferences_load');}
   async function saveStatisticsPreferences(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save',{settings,expectedRevision,ownerToken});}
   async function saveStatisticsPreferencesDraft(settings,expectedRevision,ownerToken){return invoke('statistics_preferences_save_draft',{settings,expectedRevision,ownerToken});}
   async function clearStatisticsPreferencesDraft(ownerToken){return invoke('statistics_preferences_clear_draft',{ownerToken});}
-  Production.backend=Object.freeze({loadStatisticsPreferences,saveStatisticsPreferences,saveStatisticsPreferencesDraft,clearStatisticsPreferencesDraft,saveStatisticsFile,printStatistics,native,toSnapshot,fromSnapshot,validate,save,saveSigned,listAuditUsers,createAuditUser,authorizeAdmin,updateAuditUser,auditUserStatistics,listAuditEvents,verifyAuditLog,load,loadById,listProjects,listDeadlineControl,listBackups,createBackup,restoreBackup,networkStatus,networkLogin,networkLogout,networkSaveDraft,networkFinishEviction,listDictionary,replaceDictionaryValue,exportPair,report,excelTemplate,importExcel,claimOnboarding});
+  Production.backend=Object.freeze({loadStatisticsPreferences,saveStatisticsPreferences,saveStatisticsPreferencesDraft,clearStatisticsPreferencesDraft,saveStatisticsFile,printStatistics,native,toSnapshot,fromSnapshot,validate,save,saveSigned,listAuditUsers,createAuditUser,authorizeAdmin,updateAuditUser,deleteProject,deleteAuditUser,changePersonalPin,auditUserStatistics,listAuditEvents,verifyAuditLog,load,loadById,listProjects,listDeadlineControl,listBackups,createBackup,restoreBackup,networkStatus,networkLogin,networkLogout,networkSaveDraft,networkFinishEviction,listDictionary,replaceDictionaryValue,exportPair,report,excelTemplate,importExcel,claimOnboarding});
 })();

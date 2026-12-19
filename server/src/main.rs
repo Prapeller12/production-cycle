@@ -1,11 +1,35 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod config;
+#[cfg(feature="autonomous")]
+mod autonomous;
+#[cfg(feature="test-edition")]
+mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/test_assets.rs"));
+}
 mod sessions;
+mod pin_limit;
+mod split_store;
+mod project_sync;
+mod backup_schedule;
 mod http;
 mod service;
 mod launcher;
 mod excel_import;
+mod vault;
+mod windows_key;
+#[path = "../../src-tauri/src/exchange_core.rs"]
+mod exchange_core;
+#[path = "../../src-tauri/src/exchange_file.rs"]
+mod exchange_file;
+#[path = "../../src-tauri/src/exchange_database.rs"]
+mod exchange_database;
+#[path = "../../src-tauri/src/db_exchange.rs"]
+mod db_exchange;
+#[path = "../../src-tauri/src/statistics_preferences.rs"]
+mod statistics_preferences;
+mod browser_context;
+use browser_context::{infrastructure, local_desktop};
 mod ui_preferences;
 #[path = "../../src-tauri/src/production/mod.rs"]
 mod production;
@@ -19,28 +43,47 @@ use std::{path::PathBuf, sync::{Arc, atomic::AtomicBool}};
 fn main() {
     if let Err(error) = entry() {
         eprintln!("Производственный цикл — ошибка сервера\n{error}");
-        if !std::env::args().skip(1).any(|a| a.starts_with("--")) {
+        if std::env::args().skip(1).all(|arg| arg == "--offline-workstation") {
+            #[cfg(feature="autonomous")]
+            launcher::notice(&format!("Не удалось открыть автономную программу.\n\n{error}"), true);
+            #[cfg(not(feature="autonomous"))]
             launcher::notice(&format!("Не удалось открыть программу.\n\n{error}\n\nПроверьте, что ZIP распакован целиком на локальный диск."), true);
         }
         std::process::exit(1);
     }
 }
 
+#[cfg(feature="autonomous")]
+fn entry() -> Result<(), String> { autonomous::entry() }
+
+#[cfg(not(feature="autonomous"))]
 fn entry() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
+    // The isolated EXE may not be redirected to a production root, config or service.
+    if cfg!(feature="test-edition") && args.iter().skip(1).any(|x| !matches!(x.as_str(),"--serve"|"--stop"|"--check")) {
+        return Err("Тестовая версия запускается только на этом ПК из своей папки.".into());
+    }
     if args.iter().any(|a| a == "--service") { return service::dispatch(); }
     let root = args.windows(2).find(|a| a[0] == "--root")
         .map(|a| PathBuf::from(&a[1]))
         .unwrap_or(std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("Нет папки EXE")?.to_path_buf());
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let config = config::Config::load(&root)?;
+    #[cfg(not(feature="test-edition"))]
+    let mut config = config::Config::load(&root)?;
+    #[cfg(feature="test-edition")]
+    let mut config = config::Config::local_test(&root)?;
+    if args.iter().any(|arg|arg=="--offline-workstation"){
+        config.listen="127.0.0.1:8081".into();
+        config.public_url="http://127.0.0.1:8081".into();
+        config.tls=false;config.offline_workstation=true;config.data_directory="offline-data".into();
+    }
     if args.iter().any(|a| a == "--init") {
         config.prepare_tls(&root)?;
         println!("Конфигурация проверена. Адрес: {}", config.public_url);
         return Ok(());
     }
-    if let Some(pair) = args.windows(2).find(|a| a[0] == "--import-database") {
-        return config.import_database(&root, &PathBuf::from(&pair[1]));
+    if args.iter().any(|a| a == "--import-database") {
+        return Err("Перенесите базу через окно первичной настройки или «Экспорт/импорт базы».".into());
     }
     if args.iter().any(|a| a == "--check") {
         return launcher::check(&root, &config);

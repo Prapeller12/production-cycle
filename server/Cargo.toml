@@ -6,28 +6,36 @@ edition = "2021"
 [features]
 default = ["server"]
 server = []
+test-edition = ["server"]
+autonomous = ["test-edition"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-rusqlite = { version = "0.32", features = ["backup", "bundled"] }
+rusqlite = { version = "0.44", features = ["backup", "bundled-sqlcipher-vendored-openssl", "serialize", "limits", "fallible_uint"] }
 thiserror = "2"
 argon2 = "0.5"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = "3"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
+zeroize = "1"
+tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 fs2 = "0.4"
-tiny_http = { version = "0.12", features = ["ssl-rustls"] }
+tiny_http = { version = "0.12", features = ["ssl-openssl"] }
 rcgen = "0.13"
 time = "0.3"
-url = "2"
-rustls = "0.20.9"
-rustls-pemfile = "0.2.1"
-calamine = { version = "=0.38.0", features = ["chrono"] }
+url = "2.5.9"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+calamine = { version = "0.39", features = ["chrono"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
+
+# Upstream revision enables vendored OpenSSL 4.x. The crates.io 0.9.118
+# build still selects 3.6.3. Keep the revision and the full lockfile pinned.
+[patch.crates-io]
+openssl-sys = { git = "https://github.com/rust-openssl/rust-openssl.git", rev = "f706c4971ed2e7c65029771a3dd16a181a813560" }

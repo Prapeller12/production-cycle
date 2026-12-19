@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 const MAX_BYTES: u64 = 256 * 1024;
 const FORMAT: &str = "production-cycle-statistics-preferences-v2";
-const WIDGETS: [&str; 9] = ["participation", "enterprises", "portfolio", "calendar", "executors", "risks", "statuses", "events", "quality"];
+const BASE_WIDGETS: [&str; 9] = ["participation", "enterprises", "portfolio", "calendar", "executors", "risks", "statuses", "events", "quality"];
+const CHART_WIDGETS: [&str; 3] = ["projectReadiness", "overdueAge", "enterpriseMix"];
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -54,6 +55,29 @@ fn write_json(path:&Path, value:&impl Serialize)->Result<(),String>{
     if bytes.len() as u64>MAX_BYTES{return Err("Файл настроек превышает 256 КиБ.".into())}
     crate::infrastructure::network::atomic_write(path,&bytes)
 }
+pub(crate) fn validate_export(name:&str,text:&str)->Result<(),String>{
+    let body=text.trim_start_matches('\u{feff}');
+    if name.ends_with(".json") {
+        let value:serde_json::Value=serde_json::from_str(body).map_err(|e|e.to_string())?;
+        let settings_type=value.get("type").and_then(|v|v.as_str())==Some("production-cycle-dashboard-settings");
+        let settings=settings_type && match value.get("version").and_then(|v|v.as_u64()) {
+            Some(1)=>true,
+            Some(2)=>{
+                let mut settings=value.get("settings").unwrap_or(&value).clone();
+                if let Some(object)=settings.as_object_mut(){object.remove("type");}
+                crate::statistics_preferences::validate_settings(&settings).is_ok()
+            },
+            _=>false,
+        };
+        let dataset=value.get("schemaVersion").and_then(|v|v.as_u64())==Some(1)
+            && value.get("projects").is_some_and(|v|v.is_array());
+        let archive=value.get("type").and_then(|v|v.as_str())==Some("production-cycle-dashboard-settings-archive")
+            && value.get("version").and_then(|v|v.as_u64())==Some(1)
+            && value.get("archive").is_some_and(|v|!v.is_null() && crate::statistics_preferences::validate_archive(v).is_ok());
+        if !settings&&!dataset&&!archive{return Err("Неизвестный формат экспорта статистики".into());}
+    }else if !name.ends_with(".csv") {return Err("Статистика экспортируется только в CSV или JSON".into());}
+    Ok(())
+}
 fn fingerprint(value:&str)->Result<String,String>{
     if value.len()!=16 || !value.bytes().all(|b|b.is_ascii_hexdigit()){return Err("У профиля отсутствует корректный отпечаток ключа.".into())}
     Ok(value.to_ascii_uppercase())
@@ -72,13 +96,14 @@ pub fn validate_settings(value:&Value)->Result<(),String>{
         || !matches!(value["columns"].as_u64(),Some(1|2)) {return Err("Неподдерживаемый формат настроек статистики v2.".into())}
     let widgets=value["widgets"].as_array().ok_or("Не задан порядок блоков.")?;
     let mut seen=HashSet::new();
-    if widgets.len()!=WIDGETS.len(){return Err("В настройках должен присутствовать каждый блок статистики.".into())}
+    if widgets.len()!=BASE_WIDGETS.len() && widgets.len()!=BASE_WIDGETS.len()+CHART_WIDGETS.len(){return Err("В настройках должен присутствовать каждый блок статистики.".into())}
     for widget in widgets {
         let w=widget.as_object().ok_or("Некорректный блок статистики.")?;
         let id=widget["id"].as_str().ok_or("Не задан блок статистики.")?;
-        if w.keys().any(|k|!["id","visible","width"].contains(&k.as_str())) || !WIDGETS.contains(&id) || !seen.insert(id)
+        if w.keys().any(|k|!["id","visible","width"].contains(&k.as_str())) || !(BASE_WIDGETS.contains(&id)||CHART_WIDGETS.contains(&id)) || !seen.insert(id)
             || !widget["visible"].is_boolean() || !matches!(widget["width"].as_str(),Some("half"|"full")) {return Err("Некорректный порядок или видимость блоков.".into())}
     }
+    if !BASE_WIDGETS.iter().all(|id|seen.contains(id)){return Err("Отсутствует основной блок статистики.".into())}
     if let Some(archive)=object.get("legacyArchive") {validate_archive(archive)?;}
     if serde_json::to_vec(value).map_err(|e|e.to_string())?.len()>240*1024{return Err("Настройки и архив превышают 240 КиБ.".into())}
     Ok(())
@@ -190,6 +215,7 @@ impl PreferenceStore {
 }
 
 impl StatisticsPreferences {
+    #[cfg(not(feature = "server"))]
     pub fn new(paths:&crate::infrastructure::portable::Paths,network:&crate::infrastructure::network::NetworkRuntime)->Self{
         let shared=network.preferences_root();
         let authoritative=shared.clone().unwrap_or_else(||paths.data.join("preferences"));
@@ -253,7 +279,16 @@ mod tests {
         fn runtime(&self,share:&str,pc:&str)->StatisticsPreferences{StatisticsPreferences::from_folders(self.0.join(share),Ok(self.0.join(pc)),true)}
     }
     impl Drop for Fixture {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-    fn settings(columns:u64)->Value{json!({"version":2,"theme":"light","font":"normal","horizon":14,"countMode":"leaves","columns":columns,"widgets":WIDGETS.iter().map(|id|json!({"id":id,"visible":true,"width":"half"})).collect::<Vec<_>>(),"legacyArchive":null})}
+    #[test]
+    fn previous_layout_and_complete_chart_layout_can_be_read() {
+        let mut legacy=settings(2);
+        legacy["widgets"].as_array_mut().unwrap().truncate(BASE_WIDGETS.len());
+        assert!(validate_settings(&legacy).is_ok());
+        legacy["widgets"][0]["id"]=json!("enterpriseMix");
+        assert!(validate_settings(&legacy).is_err());
+        assert!(validate_settings(&settings(1)).is_ok());
+    }
+    fn settings(columns:u64)->Value{json!({"version":2,"theme":"light","font":"normal","horizon":14,"countMode":"leaves","columns":columns,"widgets":BASE_WIDGETS.iter().chain(CHART_WIDGETS.iter()).map(|id|json!({"id":id,"visible":true,"width":"half"})).collect::<Vec<_>>(),"legacyArchive":null})}
 
     #[test]
     fn confirmed_settings_cross_pcs_but_not_profiles_or_workspaces(){

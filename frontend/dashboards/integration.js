@@ -30,7 +30,7 @@
         else if(command==='audit_list_events')value=await backend.listAuditEvents(args.projectId);
         else throw Error('Неизвестная команда статистики.');
         guard();return value;
-      },{includeAudit:true});
+      },{includeAudit:true,sourceLabel:options.sourceLabel});
       notice('Загрузка сохранённых проектов…');
       const task=(async()=>{
         try{
