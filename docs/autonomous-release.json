@@ -1,0 +1,132 @@
+{
+  "source": "b676af99d934bd23652cca54a2dc18bab2e0c503",
+  "run": "50519595413",
+  "filename": "ProductionCycle_Autonomous_Windows_x64.zip",
+  "archiveBytes": 5911808,
+  "archiveSHA256": "3565ad15140103a380ac12f85f1ffffc824bd04b0893a84807da846c4284489b",
+  "exeBytes": 13237760,
+  "exeSHA256": "4971e1da266225cc064a408846a49d63985fd4920e776dcaf9b0f2cb6fb93566",
+  "authenticode": false,
+  "files": [
+    "BUILD.txt",
+    "ProductionCycle.exe",
+    "Stop.cmd",
+    "КАК ЗАПУСТИТЬ.txt"
+  ],
+  "windowsImports": [
+    "ADVAPI32.dll",
+    "CRYPT32.dll",
+    "KERNEL32.dll",
+    "SHELL32.dll",
+    "USER32.dll",
+    "USERENV.dll",
+    "WS2_32.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+    "bcrypt.dll",
+    "bcryptprimitives.dll",
+    "kernel32.dll",
+    "ntdll.dll"
+  ],
+  "baseServerCommit": "84aea737478744afd98d28881e5b178dc500c131",
+  "sourceTree": "ec23f45d6a2f314fcc7d73b63547378bfb1f6bad",
+  "workflow": "https://github.com/Prapeller12/production-cycle/actions/runs/50519595413",
+  "date": "2026-12-19",
+  "target": "Windows 10/11 x64 with an installed modern default browser and a writable local user profile",
+  "scope": "One data directory per Windows account on each PC. The EXE has no user data. No automatic synchronisation.",
+  "testResults": {
+    "javascript": {
+      "passed": 79,
+      "failed": 0
+    },
+    "windowsRust": {
+      "passed": 76,
+      "failed": 0,
+      "ignored": 5,
+      "ignoredTests": [
+        "db_exchange::exchange_tests::external_partial_import_regression ... ignored, requires an external legacy database and an order number",
+        "db_exchange::exchange_tests::generate_browser_transfer_fixture ... ignored, writes synthetic input for browser acceptance",
+        "db_exchange::exchange_tests::local_legacy_statuses ... ignored, offline read-only external database, in-memory destination",
+        "exchange_file::desktop_file_checks::compare_local_desktop_backup ... ignored, requires an operator-supplied desktop backup",
+        "split_store::tests::check_external_migration ... ignored, requires a local copy of a legacy production database"
+      ]
+    },
+    "windowsAccounts": {
+      "job": 155882599023,
+      "standardAccounts": 2,
+      "startedWithEmptyUsersAndProjects": true,
+      "newAdminPerUser": true,
+      "wroteNextToExe": false
+    },
+    "browserChecks": {
+      "edge": {
+        "job": 155882599033,
+        "runner": "Microsoft Windows Server 2022",
+        "installed": "Microsoft Edge 159.0.4402.55",
+        "browser": "Edg/159.0.4402.55",
+        "outside": [],
+        "errors": [],
+        "standalone": true,
+        "initialProfiles": 0,
+        "initialProjects": 0,
+        "savedStageCount": 5,
+        "restartRetained": true,
+        "ports": [
+          52096,
+          18081
+        ]
+      },
+      "chrome": {
+        "job": 155882599072,
+        "runner": "Microsoft Windows Server 2025",
+        "installed": "Google Chrome 159.0.8154.59",
+        "browser": "Chrome/159.0.8154.59",
+        "outside": [],
+        "errors": [],
+        "standalone": true,
+        "initialProfiles": 0,
+        "initialProjects": 0,
+        "savedStageCount": 5,
+        "restartRetained": true,
+        "ports": [
+          56227,
+          18081
+        ]
+      },
+      "firefox": {
+        "job": 155882599079,
+        "runner": "Microsoft Windows Server 2022",
+        "installed": "Firefox 162.0",
+        "browser": "firefox/162.0",
+        "outside": [],
+        "errors": [],
+        "standalone": true,
+        "initialProfiles": 0,
+        "initialProjects": 0,
+        "savedStageCount": 5,
+        "restartRetained": true,
+        "ports": [
+          54010,
+          18081
+        ]
+      },
+      "yandex": {
+        "job": 155882599022,
+        "runner": "Microsoft Windows Server 2022",
+        "installed": "Yandex 26.10.3.771",
+        "browser": "YaBrowser/26.10.0.0",
+        "outside": [],
+        "errors": [],
+        "standalone": true,
+        "initialProfiles": 0,
+        "initialProjects": 0,
+        "savedStageCount": 5,
+        "restartRetained": true,
+        "ports": [
+          64688,
+          18081
+        ]
+      }
+    },
+    "conditions": "Separate Windows runners. Synthetic Excel, signed save, backup, restart from a moved EXE, PIN login, audit verification, Gantt chart and statistics. Requests outside the local app were intercepted on the test page. No physical network disconnect or direct Windows 10/11 tests."
+  }
+}
