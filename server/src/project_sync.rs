@@ -160,11 +160,13 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
     check(&next)?;
     Ok((next,stamps,added,updated,retained))
 }
-fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
+fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,compare_if_stale:bool,
         proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>)->R<(Value,Vec<Write>)> {
     let incoming=entries(src)?;let local=entries(dst)?;
     let latest=incoming.iter().filter(|e|!e.removed).map(|e|e.time).max().ok_or("В файле нет действующих проектов.")?;
-    let previous=clock(dst,&local)?;fresh(latest,previous)?;
+    let previous=clock(dst,&local)?;
+    let read_only=compare_if_stale && previous.is_some_and(|v|latest<=v);
+    if !read_only {fresh(latest,previous)?;}
     let mut sources=BTreeMap::new();
     for e in &incoming{*sources.entry(key(e)).or_insert(0usize)+=1;}
     let mut hash_ids=BTreeMap::<&str,BTreeSet<i64>>::new();
@@ -183,6 +185,31 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
             else if ids.is_empty() && matches.is_empty() && sources[&key(s)]==1 {None}
             else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
             else {summary.skip(&label,"неоднозначное совпадение проектов",completed);continue};
+        if read_only {
+            if completed==0 {continue}
+            let Some(d)=dest else {summary.skip(&label,"проект не найден",completed);continue};
+            if d.removed || !occupied.insert(d.id) {
+                summary.skip(&label,"проект удалён или не определён однозначно",completed);continue
+            }
+            let current=snapshot(dst,d.id)?;
+            let lookup:BTreeMap<_,_>=current.stages.iter().map(|x|(x.uid.as_str(),x)).collect();
+            let numbers:BTreeMap<_,_>=current.stages.iter().map(|x|(x.seq,x)).collect();
+            for stage in from.stages.iter().filter(|x|x.status==StageStatus::Done) {
+                let name=format!("{label} · № {} · {}",stage.seq,stage.title);
+                let reason=match lookup.get(stage.uid.as_str()).or_else(||numbers.get(&stage.seq)) {
+                    None=>"этап не найден",
+                    Some(x) if x.seq!=stage.seq || x.title.trim()!=stage.title.trim() || x.parent_uid!=stage.parent_uid
+                        =>"различается номер, название или подчинённость",
+                    Some(x) if x.status==StageStatus::Done=>{summary.already_done+=1;continue},
+                    Some(x) if x.status==StageStatus::Work=>"на сервере «В работе»",
+                    Some(x) if x.status==StageStatus::Hold=>"на сервере «Приостановлено»",
+                    Some(_)=>"на сервере «Не начато»",
+                };
+                summary.blocked_done.push(format!("{name} — {reason}"));
+                summary.skipped_done+=1;
+            }
+            continue
+        }
         let history=proofs.get(&s.guid).cloned().unwrap_or_default();
         if let Some(d)=dest {
             if !occupied.insert(d.id){return Err("Два проекта из файла ссылаются на один рабочий проект. Проверьте состав снимка.".into())}
@@ -252,11 +279,23 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
     if summary.source_done!=summary.already_done+summary.imported_done+summary.skipped_done+summary.review_done.len() {
         return Err("Не удалось сверить число выполненных этапов. Запись отменена.".into());
     }
+    if read_only {
+        return Ok((json!({"readOnly":true,"canApply":false,"summary":summary,"sourceTime":latest,"targetTime":previous}),vec![]))
+    }
     let token=hash(&bytes(&(source_id,admin_id,latest,previous,&summary,revisions))?);
     Ok((json!({"token":token,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":writes.iter().any(|w|w.automatic)}),writes))
 }
 
 pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool,Vec<String>)>)->R<Value>{
+    execute(db,user,data,pass,approval,false)
+}
+
+pub fn inspect(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String)->R<Value>{
+    execute(db,user,data,pass,None,true)
+}
+
+fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,
+           approval:Option<(String,String,String,bool,Vec<String>)>,compare_if_stale:bool)->R<Value>{
     if user.role!="admin"||!user.active||user.deleted{return Err("Обновлять базу проектов может только администратор.".into())}
     if data.len()>exchange_file::MAX*4/3+8{return Err("Превышен допустимый размер базы.".into())}
     let raw=STANDARD.decode(data).map_err(err)?;let file_id=hash(&raw);
@@ -267,7 +306,7 @@ pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     for list in proofs.values(){audit::transfer_history::verify_chain(list)?;}
     let mut c=db.conn.lock().map_err(err)?;
     let tx=c.transaction_with_behavior(if approval.is_some(){TransactionBehavior::Immediate}else{TransactionBehavior::Deferred}).map_err(err)?;
-    let (mut report,writes)=plan(&source,&tx,legacy,&file_id,user.id,&proofs)?;
+    let (mut report,writes)=plan(&source,&tx,legacy,&file_id,user.id,compare_if_stale && approval.is_none(),&proofs)?;
     let Some((token,pin,comment,trust,selected))=approval else{return Ok(report)};
     if !trust||Some(token.as_str())!=report["token"].as_str()||writes.is_empty(){return Err("Состав базы изменился или нет изменений. Повторите предпросмотр и подтвердите источник.".into())}
     let mut picked:BTreeSet<_>=selected.iter().cloned().collect();
@@ -368,6 +407,20 @@ mod tests {
         assert_eq!(merged.stages[0].comment,"Местное примечание");
         assert_eq!(merged.stages[1].uid,"local");assert_eq!(merged.stages[2].parent_uid.as_deref(),Some("alpha"));
         assert_eq!(merged.stages[2].status,StageStatus::Hold);
+    }
+    #[test]
+    fn a_later_unrelated_local_save_does_not_hide_a_newer_completion(){
+        let local=fixture();
+        let mut incoming=local.clone();
+        incoming.stages[0].status=StageStatus::Done;
+        incoming.project.name="Не менять карточку".into();
+        let mut target=entry(&local,"2026-01-01T00:00:00Z");
+        target.time=instant("2026-01-03T00:00:00Z").unwrap();
+        let source=entry(&incoming,"2026-01-02T00:00:00Z");
+        let (saved,_,_,changed,_)=merge(&source,&incoming,&target,&local).unwrap();
+        assert_eq!(changed,1);
+        assert_eq!(saved.stages[0].status,StageStatus::Done);
+        assert_eq!(saved.project.name,local.project.name);
     }
     #[test]
     fn older_row_is_preserved_and_conflicting_identity_is_reported(){

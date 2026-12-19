@@ -1020,7 +1020,8 @@ fn seed(tx: &Transaction, p: &Packet, shared: bool, admin_id: i64, pin: &str) ->
             tx.execute("INSERT OR IGNORE INTO exchange_delivery VALUES(?,?,?,?)",params![p.id,part.guid,id,report.to_string()]).map_err(err)?;
         }
     }
-    crate::exchange_database::Image::bind_workstation(tx, p, shared)
+    crate::exchange_database::Image::bind_workstation(tx, p, shared)?;
+    image.verify_stage_copy(tx)
 }
 #[cfg_attr(not(feature = "server"), tauri::command)]
 pub fn exchange_bootstrap_commit(
@@ -1362,7 +1363,7 @@ mod exchange_tests {
         original.stages.push(child); original.next_seq=3;
         db.save_signed_snapshot(&original,admin.id,PIN,"Создание проекта",None).unwrap();
         let initial={
-            let c=db.conn.lock().unwrap();
+            let mut c=db.conn.lock().unwrap();
             c.execute_batch("UPDATE production_cycle SET updated_at='2026-01-02T00:00:00Z';
                 UPDATE production_stage SET created_at='2026-01-01T00:00:00Z',updated_at='2026-01-02T00:00:00Z'").unwrap();
             let raw=c.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
@@ -1390,6 +1391,32 @@ mod exchange_tests {
         for (data,pass) in [(raw,""),(std::fs::read(&path).unwrap(),phrase)] {
             let imported=exchange_file::read(&data,pass).unwrap();
             let fresh=ProductionDb::memory().unwrap();
+            // A site with its own administrator and no projects uses the
+            // incremental endpoint even for the very first desktop file.
+            let configured=ProductionDb::memory().unwrap();
+            let local=operator(&configured,"Локальный администратор","admin",None);
+            let sync=|approval|crate::project_sync::run(&configured,&local,B64.encode(&data),pass.to_string(),approval);
+            let check=sync(None).unwrap();
+            assert_eq!(check["summary"]["importedDone"],1);
+            let commit=||Some((check["token"].as_str().unwrap().to_owned(),PIN.to_owned(),"Первый перенос".to_owned(),true,vec![]));
+            {
+                let c=configured.conn.lock().unwrap();
+                c.execute_batch("CREATE TEMP TRIGGER qa_incomplete AFTER INSERT ON production_stage
+                    WHEN new.status='done' BEGIN UPDATE production_stage SET status='work' WHERE id=new.id; END;").unwrap();
+            }
+            assert!(sync(commit()).unwrap_err().contains("выполненные этапы"));
+            assert!(configured.list_projects().unwrap().is_empty());
+            configured.conn.lock().unwrap().execute_batch("DROP TRIGGER qa_incomplete").unwrap();
+            sync(commit()).unwrap();
+            let first=configured.load_snapshot_by_id(1).unwrap().unwrap();
+            assert_eq!(first.stages[1].status,StageStatus::Done);
+            assert_eq!(first.stages[1].parent_uid.as_deref(),Some("S1"));
+            assert!(sync(None).is_err());
+            let read_only=crate::project_sync::inspect(&configured,&local,B64.encode(&data),pass.to_string()).unwrap();
+            assert_eq!(read_only["readOnly"],true);
+            assert_eq!(read_only["summary"]["alreadyDone"],1);
+            assert_eq!(read_only["summary"]["skippedDone"],0);
+            assert!(read_only.get("token").is_none());
             {
                 let mut c=fresh.conn.lock().unwrap();
                 let tx=c.transaction().unwrap();

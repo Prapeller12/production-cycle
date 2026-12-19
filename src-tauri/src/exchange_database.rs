@@ -37,7 +37,7 @@ const TABLES: &[&str] = &[
     "sqlite_sequence",
 ];
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 enum Cell {
     Null,
     Integer(i64),
@@ -262,6 +262,16 @@ impl Image {
         }
         image.check_profiles(None)?;
         Ok(image)
+    }
+    // Both tables are read in primary-key order. Comparing full rows also
+    // detects a changed deadline, parent or status when the counts match.
+    pub fn verify_stage_copy(&self, c:&Connection) -> R<()> {
+        let source = self.table("production_stage");
+        let saved = Table::read(c,"production_stage")?;
+        if source.columns != saved.columns || source.rows != saved.rows {
+            return Err("Этапы исходной и записанной базы различаются. Перенос отменён.".into())
+        }
+        Ok(())
     }
     pub fn stage_count(&self) -> usize { self.table("production_stage").rows.len() }
     pub fn digest(&self) -> R<String> {
