@@ -78,7 +78,8 @@ async function firstTransfer(){
 async function test(){
   await firstTransfer();
   fs.cpSync(oldKit,root,{recursive:true});
-  const expected={'47875485876':'585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32',
+  const expected={'50493858021':'2665e29d07f97c71d5c8d182c1958d23b1d23b3de2bf122dcbf91bdb557eeaab',
+                  '47875485876':'585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32',
                   '49121152387':'ef1493a7ee054ce4c0d2c3023f9d99df8953d3be371ebb80ff73604e25fc4966'};
   assert.equal(digest(exe),expected[process.argv[5]]);
   const cfg=JSON.parse(fs.readFileSync(configFile,'utf8'));
@@ -106,7 +107,7 @@ async function test(){
   assert.ok(backup.valid);
   await stop();
   const keyHash=digest(key);
-  const files=JSON.parse(fs.readFileSync('scripts/browser/completion-files.json','utf8'));
+  const files=JSON.parse(fs.readFileSync('scripts/browser/multibrowser-files.json','utf8'));
   for(const name of files){
     assert.ok(name==='BUILD.txt'||name==='production-cycle-server.exe'||/^frontend\/[a-zA-Z0-9_./-]+$/.test(name));
     assert.ok(!name.includes('..'));

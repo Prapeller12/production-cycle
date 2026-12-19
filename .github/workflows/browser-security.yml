@@ -7,6 +7,214 @@ permissions:
   contents: read
   actions: read
 jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Windows dependencies and record the lockfile
+        run: |
+          cargo tree --locked --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc > windows-tree.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-snapshot
+          path: |
+            server/Cargo.lock
+            windows-tree.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: rustsec-cli-202612
+      - name: Check the pinned dependency list against RustSec
+        run: |
+          if ! command -v cargo-audit >/dev/null; then cargo install cargo-audit --locked; fi
+          cargo audit --file server/Cargo.lock --json > updated.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rustsec-reports
+          path: |
+            updated.json
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            server/target
+          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-
+            secure-web-${{ runner.os }}-
+      - name: Node checks and Windows test build
+        shell: pwsh
+        run: |
+          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          cargo test --release --locked --manifest-path server/Cargo.toml --no-run
+      - name: Verify the Windows application and generate signed synthetic input
+        shell: pwsh
+        run: |
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          cargo test --release --locked --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path server/Cargo.toml generate_browser_transfer_fixture -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package the portable server
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/stage" -Archive "$env:RUNNER_TEMP/release/ProductionCycle_Browser_Windows_x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release/*.zip
+
+      - name: Build standalone EXE with the identical browser resources
+        shell: pwsh
+        run: |
+          cargo build --release --locked --features test-edition --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./scripts/browser/package-test.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/test-stage" -Archive "$env:RUNNER_TEMP/test-release/ProductionCycle_Test_Windows_x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductionCycle-Test-Windows-x64
+          path: ${{ runner.temp }}/test-release/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+          retention-days: 3
+      - uses: actions/cache/save@v4
+        if: failure()
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            server/target
+          key: secure-web-${{ runner.os }}-${{ hashFiles('server/Cargo.toml') }}-build-${{ github.sha }}
+  simultaneous:
+    runs-on: windows-2022
+    needs: windows
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/web-kit
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Test-Windows-x64
+          path: ${{ runner.temp }}/test-kit
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Run production and personal EXEs together with Edge, Chrome and Firefox
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP/web-kit/*.zip" "$env:RUNNER_TEMP/server"
+          Expand-Archive "$env:RUNNER_TEMP/test-kit/*.zip" "$env:RUNNER_TEMP/Тест ПК"
+          npm ci --no-audit --no-fund
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          & ./scripts/browser/browsers.ps1
+          node tests/browser-parity/multi-browser.cjs "$env:RUNNER_TEMP/server" "$env:RUNNER_TEMP/Тест ПК" "$env:RUNNER_TEMP/fixture"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+  browser:
+    runs-on: windows-2022
+    needs: windows
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [edge, chrome, firefox, yandex]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Test migration and layout in the branded browser
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP/release/*.zip" "$env:RUNNER_TEMP/kit"
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          mkdir dist/browser-evidence
+          npm ci --no-audit --no-fund
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
+          node tests/browser-parity/accept.cjs "$env:RUNNER_TEMP/kit" "$env:RUNNER_TEMP" dist/browser-evidence ${{ matrix.engine }}
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Check PDF pages saved by Microsoft Edge
+        if: matrix.engine == 'edge'
+        shell: pwsh
+        run: |
+          python -m pip install pymupdf
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python tests/browser-parity/check-gantt-paper.py dist/browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-${{ matrix.engine }}-receipt
+          path: dist/browser-evidence/
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        priorRun: [47875485876, 49121152387, 50493858021]
+    runs-on: windows-2022
+    needs: windows
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          run-id: ${{ matrix.priorRun }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/old
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-Browser-Windows-x64
+          path: ${{ runner.temp }}/current
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-transfer-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Read-only Windows diagnostics and signing tool syntax
+        shell: powershell
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP/current/*.zip" "$env:RUNNER_TEMP/diagnostics"
+          & ./scripts/security/Inspect-ProductionCycle.ps1 -Root "$env:RUNNER_TEMP/diagnostics" -SkipFirewall
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path ./scripts/security/Sign-ProductionCycle.ps1).Path,[ref]$null,[ref]$errors)
+          if ($errors) {throw $errors}
+      - name: Verify the upgrade using disposable files and the previous EXE
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:RUNNER_TEMP/old/*.zip" "$env:RUNNER_TEMP/old-kit"
+          Expand-Archive "$env:RUNNER_TEMP/current/*.zip" "$env:RUNNER_TEMP/new-kit"
+          node tests/browser-parity/secure-update.cjs "$env:RUNNER_TEMP/old-kit" "$env:RUNNER_TEMP/new-kit" "$env:RUNNER_TEMP/fixture" ${{ matrix.priorRun }}
   transfer:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -16,4 +224,14 @@ jobs:
         env:
           OPENSSL_NO_VENDOR: '1'
         run: |
-          cargo test --features test-edition --locked --manifest-path server/Cargo.toml -- same_session_drafts sessions:: production::tests::stale_or_missing_revision project_sync::tests completed_child_roundtrip_db_and_pcdb_into_existing_server two_independent_desktop_projects
+          cargo test --locked --manifest-path server/Cargo.toml -- same_session_drafts sessions:: production::tests::stale_or_missing_revision project_sync::tests completed_child_roundtrip_db_and_pcdb_into_existing_server two_independent_desktop_projects
+      - name: Prepare offline migration tests without databases
+        run: |
+          cp "$(find server/target/debug -name 'production_cycle_server-*' -type f -executable -print -quit)" migration-tests
+          strip migration-tests
+          sha256sum migration-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: migration-tests
+          path: migration-tests
+          retention-days: 1
