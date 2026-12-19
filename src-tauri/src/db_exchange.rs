@@ -1532,6 +1532,52 @@ mod exchange_tests {
         assert_eq!(verify_repair(&p,&p.parts[0]),(1,2));
     }
 
+    #[cfg(feature="server")]
+    #[test]
+    #[ignore = "offline read-only external database, in-memory destination"]
+    fn local_legacy_statuses() {
+        let path=std::env::var("CYCLE_TEST_LEGACY").unwrap();
+        let bytes=std::fs::read(&path).unwrap();
+        let packet=exchange_file::read(&bytes,"").expect("read");
+        let dst=ProductionDb::memory().unwrap();
+        let user=operator(&dst,"Локальная проверка","admin",None);
+        let sync=|approval|crate::project_sync::run(&dst,&user,B64.encode(&bytes),String::new(),approval);
+        let plan=sync(None).expect("preview");
+        let s=&plan["summary"];
+        println!("projects={} stages={} done={} skipped={}",s["newProjects"],s["addedStages"],s["importedDone"],s["skippedDone"]);
+        assert_eq!(s["newProjects"],packet.parts.len());
+        let changes=sync(Some((plan["token"].as_str().unwrap().into(),PIN.to_string(),"Проверка в памяти".into(),true,vec![]))).expect("write");
+        let ids=changes["projects"].as_array().unwrap();
+        assert_eq!(ids.len(),packet.parts.len());
+        let mut checked=0;
+        let mut done=0;
+        let mut nested=0;
+        for (part,result) in packet.parts.iter().zip(ids) {
+            let id=result["target"].as_i64().unwrap();
+            let snapshot=dst.load_snapshot_by_id(id).unwrap().unwrap();
+            assert_eq!(snapshot.stages.len(),part.current.stages.len());
+            for src in &part.current.stages {
+                let saved=snapshot.stages.iter().find(|x|x.uid==src.uid).unwrap();
+                assert!(saved.seq==src.seq && saved.parent_uid==src.parent_uid);
+                assert!(saved.start==src.start && saved.deadline==src.deadline);
+                assert_eq!(saved.status,src.status);
+                if saved.status==crate::production::StageStatus::Done {
+                    done+=1;
+                    if saved.parent_uid.is_some() {nested+=1;}
+                }
+                checked+=1;
+            }
+        }
+        let audit=dst.verify_audit_log(user.id,PIN,None).unwrap();
+        println!("checked={checked} done={done} nested={nested} invalid_events={}",audit.invalid_events);
+        assert_eq!(audit.invalid_events,0);
+        let comparison=crate::project_sync::inspect(&dst,&user,B64.encode(&bytes),String::new()).unwrap();
+        assert_eq!(comparison["readOnly"],true);
+        println!("repeat_matched={} repeat_skipped={}",comparison["summary"]["alreadyDone"],comparison["summary"]["skippedDone"]);
+        assert_eq!(comparison["summary"]["alreadyDone"],done);
+        assert!(std::fs::read(path).unwrap()==bytes);
+    }
+
     #[test]
     #[ignore = "requires an external legacy database and an order number"]
     fn external_partial_import_regression() {

@@ -182,7 +182,9 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
         if !legacy {ids.extend(local.iter().filter(|d|d.guid==s.guid).map(|d|d.id));}
         let matches:Vec<_>=local.iter().filter(|d|key(d)==key(s)).collect();
         let dest=if ids.len()==1 {local.iter().find(|d|ids.contains(&d.id))}
-            else if ids.is_empty() && matches.is_empty() && sources[&key(s)]==1 {None}
+            // With no possible local target, distinct source projects can safely
+            // be inserted independently, even with identical names and orders.
+            else if ids.is_empty() && matches.is_empty() {None}
             else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
             else {summary.skip(&label,"неоднозначное совпадение проектов",completed);continue};
         if read_only {
