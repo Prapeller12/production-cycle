@@ -13,6 +13,14 @@ const modalReturnFocus=new Map();
 let statisticsController=null;
 
 const $=id=>document.getElementById(id);
+const autonomous=Boolean(window.__PRODUCTION_SERVER__?.autonomous);
+if(autonomous){
+  $('autonomousNotice').hidden=false;
+  document.title+=' · Автономная версия';
+  $('localHelpOpen').onclick=()=>$('localHelp').showModal();
+  $('adminSetupIntro').querySelector('span').textContent='Автономная версия · Первый запуск';
+  $('adminSetupIntro').querySelector('p').textContent='Это новая пустая база для вашего профиля Windows. Укажите ФИО и придумайте PIN. Импорт нужен только для переноса прежних данных.';
+}
 if(window.__PRODUCTION_SERVER__?.testEdition){
   $('testEditionNotice').hidden=false;
   document.title='ТЕСТ · '+document.title;
@@ -619,6 +627,11 @@ function updateNetworkState(status,text=''){
  if(status&&typeof status.role==='string'){networkSessionRole=status.role;updateUserActions()}
  const chip=$('networkState');if(!networkMode){chip.hidden=true;return}chip.hidden=false;
  const occupied=status?.occupied??0,maximum=status?.maximum??SESSION_LIMIT;chip.className='network-state '+(status?.active?'connected':'waiting');
+ if(autonomous && status?.active && !text){
+  chip.textContent='На этом ПК · '+(status.displayName||'Первичная настройка');
+  chip.title='Открыто сеансов на этом компьютере: '+occupied+' из '+maximum;
+  return;
+ }
  chip.textContent=text||(desktopLocal()?(status?.active?'Локальный сеанс · '+(status.displayName||'Первичная настройка'):'Войдите под своим профилем'):(status?.active?`Сетевые сеансы: ${occupied} из ${maximum} · ${status.displayName||'сеанс активен'}`:`Сетевые сеансы: ${occupied} из ${maximum}`));
 }
 function lockNetworkWorkspace(locked){
@@ -921,7 +934,7 @@ window.addEventListener('beforeunload',e=>{if(statisticsController?.isEditing()|
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')void flushNetworkDraft(true);else if(networkSessionActive)void pollNetworkSession()});
 window.addEventListener('pageshow',()=>{if(networkSessionActive)void pollNetworkSession()});
 window.addEventListener('focus',()=>{if(networkSessionActive)void pollNetworkSession()});
-document.addEventListener('keydown',e=>{const modal=topOpenModal();if(!modal)return;if(e.key==='Escape'){e.preventDefault();if(modal.id!=='networkLoginModal')closeModal(modal.id)}else if(e.key==='Tab')trapModalFocus(e,modal)});
-async function boot(){void installStatisticsCloseGuard();if(window.ProductionServer||window.ProductionDesktop){$('networkLoginTitle').textContent=window.__PRODUCTION_SERVER__?.testEdition?'Вход в тестовую базу на этом ПК':'Вход в производственный цикл';document.querySelector('.network-login-modal .onboarding-step').textContent=window.__PRODUCTION_SERVER__?.testEdition?'Тестовая база':desktopLocal()?'Локальная рабочая база':'Общая рабочая база';}if(B.native()){document.querySelector('.network-login-modal .modal-body > p').textContent='Выберите свой профиль и введите персональный PIN.';document.querySelector('.network-limit-note').textContent=window.ProductionServer?'Для смены пользователя нажмите «Выйти из сеанса».':window.ProductionShared?'Общие данные хранятся в серверной папке. Окно программы работает на этом компьютере. Для смены пользователя нажмите «Выйти из сеанса».':'Данные хранятся в локальной папке программы. Для смены пользователя нажмите «Выйти из сеанса».';}enhanceAccessibility();setWorkspace('registry');setAuditView('journal');syncForm();render();if(window.ProductionServer)lockNetworkWorkspace(true);else refreshAutocomplete();await initializeNetworkMode();if(window.__TAURI__?.core?.invoke)await window.__TAURI__.core.invoke("frontend_ready");if(!networkMode&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250)}
+document.addEventListener('keydown',e=>{if(autonomous&&$('localHelp').open)return;const modal=topOpenModal();if(!modal)return;if(e.key==='Escape'){e.preventDefault();if(modal.id!=='networkLoginModal')closeModal(modal.id)}else if(e.key==='Tab')trapModalFocus(e,modal)});
+async function boot(){void installStatisticsCloseGuard();if(window.ProductionServer||window.ProductionDesktop){$('networkLoginTitle').textContent=autonomous?'Вход в базу этого ПК':window.__PRODUCTION_SERVER__?.testEdition?'Вход в тестовую базу на этом ПК':'Вход в производственный цикл';document.querySelector('.network-login-modal .onboarding-step').textContent=autonomous?'Автономная версия':window.__PRODUCTION_SERVER__?.testEdition?'Тестовая база':desktopLocal()?'Локальная рабочая база':'Общая рабочая база';}if(B.native()){document.querySelector('.network-login-modal .modal-body > p').textContent='Выберите свой профиль и введите персональный PIN.';document.querySelector('.network-limit-note').textContent=window.ProductionServer?'Для смены пользователя нажмите «Выйти из сеанса».':window.ProductionShared?'Общие данные хранятся в серверной папке. Окно программы работает на этом компьютере. Для смены пользователя нажмите «Выйти из сеанса».':'Данные хранятся в локальной папке программы. Для смены пользователя нажмите «Выйти из сеанса».';}enhanceAccessibility();setWorkspace('registry');setAuditView('journal');syncForm();render();if(window.ProductionServer)lockNetworkWorkspace(true);else refreshAutocomplete();await initializeNetworkMode();if(window.__TAURI__?.core?.invoke)await window.__TAURI__.core.invoke("frontend_ready");if(!networkMode&&!onboardingSeen())setTimeout(()=>{markOnboardingSeen();openOnboarding(0)},250)}
 void boot();
 })();

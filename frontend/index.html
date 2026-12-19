@@ -41,6 +41,19 @@
   <symbol id="ui-icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="ui-icon-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 </svg>
+<div id="autonomousNotice" hidden>
+  <span class="local-mode-label"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></svg>Автономная версия</span>
+  <span class="local-mode-text">Данные остаются на этом компьютере</span>
+  <button type="button" id="localHelpOpen">Где моя база?</button>
+</div>
+<dialog id="localHelp" aria-labelledby="localHelpTitle">
+  <h2 id="localHelpTitle">База на этом компьютере</h2>
+  <p>Проекты и пользователи сохраняются в вашем профиле Windows. При следующем запуске EXE откроется та же база, даже если вы переместили программу.</p>
+  <p>В другом профиле Windows или на новом компьютере программа начнёт работу с пустой базы. Автоматической синхронизации с сервером нет.</p>
+  <p>Для переноса администратор может создать файл .pcdb в меню «Ещё» → «Экспорт/импорт базы». Не заменяйте файлы базы вручную.</p>
+  <p>Папка данных в Проводнике</p><code>%LOCALAPPDATA%\ProductionCycle\Autonomous\data</code>
+  <form method="dialog"><button class="btn primary" autofocus>Закрыть</button></form>
+</dialog>
 <div id="testEditionNotice" hidden>ТЕСТОВАЯ БАЗА · Только на этом компьютере</div>
 <header class="appbar"><strong>Производственный цикл</strong><span class="project-context" id="projectContext">Новый проект</span><span class="spacer"></span><span class="network-state" id="networkState" hidden></span><span class="session-enterprise" id="sessionEnterprise" hidden></span><button class="top-action" id="networkLogoutBtn" hidden><span class="ui-icon ui-icon-login" aria-hidden="true"></span>Выйти из сеанса</button><button class="top-action" id="personalPinBtn" hidden><span class="ui-icon ui-icon-key" aria-hidden="true"></span>Сменить PIN</button><button class="top-action" id="profilesBtn"><span class="ui-icon ui-icon-users" aria-hidden="true"></span>Пользователи</button><button class="top-action" id="auditBtn"><span class="ui-icon ui-icon-shield" aria-hidden="true"></span>Администратор</button><span class="save-state" id="saveState">Новый проект</span><span id="taskCounter">Этапов: 0</span></header>
 <nav class="tabs" aria-label="Разделы программы" role="tablist"><button class="tab active" id="registryTab" role="tab" aria-selected="true" aria-controls="registryView" data-view="registry">Реестр цикла</button><button class="tab" id="deadlinesTab" role="tab" aria-selected="false" aria-controls="deadlinesView" data-view="deadlines">Контроль сроков <span id="deadlineRiskCount"></span></button><button class="tab" id="ganttTab" role="tab" aria-selected="false" aria-controls="ganttView" data-view="gantt">Диаграмма Ганта</button><button class="tab" id="statisticsTab" role="tab" aria-selected="false" aria-controls="statisticsView" data-view="statistics">Статистика</button></nav>

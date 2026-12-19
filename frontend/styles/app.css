@@ -169,3 +169,15 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
 #refreshProjectVersion:not([hidden]){background:#70450c;color:white;white-space:normal}
 #testEditionNotice[hidden],.project-version-notice[hidden],#refreshProjectVersion[hidden]{display:none!important}
 @media print{#testEditionNotice,.project-version-notice{display:none!important}}
+
+#autonomousNotice:not([hidden]){background:#e1f2ee;color:#0f4f46;display:flex;align-items:center;gap:12px;padding:6px clamp(14px,3vw,40px);font-size:13px;line-height:1.35;border-bottom:1px solid #c7e5dd}
+.local-mode-label{font-weight:700;display:inline-flex;align-items:center;gap:7px}
+#localHelpOpen{margin-left:auto;border:0;padding:3px;background:none;font:inherit;font-weight:600;cursor:pointer;color:inherit;text-decoration:underline;text-underline-offset:3px}
+#localHelp{border:0;border-radius:18px;color:#1c2937;width:min(520px,94vw);max-height:90vh;padding:22px 24px;font-size:15px;line-height:1.45}
+#localHelp h2{font-size:21px;margin:0}
+#localHelp p{margin:13px 0 6px}
+#localHelp code{display:block;padding:9px 12px;background:#eef5f4;border-radius:6px;overflow-wrap:anywhere;font-size:13px}
+#localHelp form{text-align:right;margin-top:16px}
+#localHelp::backdrop{background:rgba(21,31,40,.5)}
+@media(max-width:680px){.local-mode-text{display:none}#autonomousNotice:not([hidden]){gap:6px;font-size:12px}}
+@media print{#autonomousNotice:not([hidden]),#localHelp{display:none!important}}
