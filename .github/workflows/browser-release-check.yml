@@ -1,0 +1,39 @@
+name: Check shipped browser packages without rebuilding
+on:
+  push:
+    branches: [qa/packaged-browsers-20261219]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packaged:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Browser
+            digest: f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84
+          - edition: Test
+            digest: f79ea5d700c647fc4a1e79efe6b6b15697517edbb85a6c67977a06dce530466e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProductionCycle-${{ matrix.edition }}-Windows-x64
+          run-id: 50496627356
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release
+      - name: Check the SHA256 and launch the exact released binaries
+        shell: pwsh
+        run: |
+          $zip=Get-Item "$env:RUNNER_TEMP/release/*.zip"
+          if((Get-FileHash $zip.FullName).Hash -ne '${{ matrix.digest }}'){ throw "Wrong release archive" }
+          Expand-Archive $zip.FullName "$env:RUNNER_TEMP/Запуск программы"
+          node tests/browser-parity/packaged.cjs "$env:RUNNER_TEMP/Запуск программы" '${{ matrix.edition }}'
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
