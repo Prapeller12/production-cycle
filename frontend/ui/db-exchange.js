@@ -9,10 +9,15 @@
   let planVersion=0, sourceVersion=0;
   function el(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
   function status(t){$('Status').textContent=t}
+  const confirmedDone=()=>Array.from($('Mapping').querySelectorAll('input[data-review-id]:checked'),e=>e.dataset.reviewId);
   function updateSignature(){
     if(mode!=='import'||firstRun)return;
     const trust=$('Mapping').querySelector('[data-trust]');
-    $('Go').disabled=!plan||!$('Pin').value.trim()||!$('Comment').value.trim()||Boolean(trust&&!trust.checked);
+    const selected=confirmedDone();
+    if(plan?.summary && $('Mapping').querySelector('[data-done-result]')){
+      $('Mapping').querySelector('[data-done-result]').textContent='Будет перенесено выполненных этапов — '+(plan.summary.importedDone+selected.length)+'.';
+    }
+    $('Go').disabled=!plan||(!plan.canApply && window.ProductionServer && !selected.length)||!$('Pin').value.trim()||!$('Comment').value.trim()||Boolean(trust&&!trust.checked);
   }
   function invalidate(){planVersion++;plan=null;$('PlanRows').replaceChildren();$('Go').disabled=mode==='import';if(mode==='import')status('')}
   function forgetSource(){sourceVersion++;encoded='';$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()}
@@ -74,6 +79,7 @@
     const box=$('Mapping');
     box.replaceChildren(el('p','Профилей: '+res.profiles+' · Проектов: '+res.projects+' · Этапов: '+res.stages+' · Записей журнала: '+res.events),
       el('pre',(res.desktop?'База настольной программы · SHA-256 файла':res.sender+' · SHA-256 открытого ключа')+'\n'+res.fingerprint));
+    if(Number.isInteger(res.completedStages))box.append(el('p','Выполненных этапов в действующих проектах — '+res.completedStages+'. После входа нажмите «Выполнено» в реестре.'));
     checkbox(res.desktop?'Я проверил источник и состав базы.':'Я сверил отпечаток ключа с отправителем.','trust',box);
     const label=el('label','Администратор переносимой базы'),select=el('select');select.dataset.admin='1';
     for(const user of res.admins)select.append(new Option(user.name+' · '+user.fingerprint,user.id));
@@ -113,6 +119,36 @@
       if(!r.repeat)d.append(el('pre','Этап: '+fmt(r.stage)+'\nБыло: '+fmt(r.before)+'\nНа принимающем компьютере: '+fmt(r.server)+'\nПрислано: '+fmt(r.incoming)));container.append(d)}
     for(const r of p.receipt||[])container.append(el('p',(labels[r.state]||r.state)+' · '+r.reason));
   }}
+  function showCompleted(box,s,localTime){
+    if(!Number.isInteger(s.sourceDone))return;
+    const group=el('section');group.className='completion-transfer';
+    group.append(el('strong','Выполненные этапы'),el('p','В файле — '+s.sourceDone+' · Уже выполнено — '+s.alreadyDone+' · Пропущено — '+s.skippedDone));
+    if(s.reviewDone?.length){
+      const labels={new:'Не начато',work:'В работе',hold:'Приостановлено'};
+      const details=el('details');details.open=true;
+      details.append(el('summary','Подтвердите отдельно ('+s.reviewDone.length+')'),
+        el('p','Дата этапа на сервере совпадает с датой в файле или новее. Отметьте только фактически выполненные этапы. Изменится статус, сроки и комментарии сохранятся.'));
+      const list=el('div');list.className='completion-review';
+      for(const row of s.reviewDone){
+        const item=el('label'),choice=el('input'),text=el('span',row.label);
+        choice.type='checkbox';choice.dataset.reviewId=row.id;
+        text.append(el('small','На сервере «'+(labels[row.localStatus]||row.localStatus)+'» · '+localTime(row.localTime)+' · В файле «Выполнено» · '+localTime(row.sourceTime)));
+        item.className='checkline';item.append(choice,text);list.append(item);
+        choice.onchange=()=>{
+          const trust=$('Mapping').querySelector('[data-trust]');if(trust)trust.checked=false;
+          updateSignature();
+        };
+      }
+      details.append(list);group.append(details);
+    }
+    if(s.blockedDone?.length){
+      const issues=el('details');issues.append(el('summary','Почему пропущены этапы ('+s.blockedDone.length+')'));
+      for(const item of s.blockedDone)issues.append(el('p',item));group.append(issues);
+    }
+    const total=el('strong','Будет перенесено выполненных этапов — '+s.importedDone+'.');
+    total.dataset.doneResult='1';total.setAttribute('aria-live','polite');group.append(total);
+    box.append(group);
+  }
   $('ExportTab').onclick=()=>{if(!busy)tab('export')};$('ImportTab').onclick=()=>{if(!busy&&!firstRun)tab('import')};
   $('File').onchange=()=>{$('Pass').value='';forgetSource();showFileProtection()};
   $('Pass').oninput=forgetSource;
@@ -127,17 +163,28 @@
     encoded=url.slice(url.indexOf(',')+1);
     if(firstRun){const res=await invoke('exchange_bootstrap_preview',args());if(current())bootPreview(res);return}
     if(window.ProductionServer){
-      const result=await invoke('exchange_sync_preview',args());
+      const result=await invoke('exchange_sync_preview',{...args(),compareIfStale:true});
       if(!current())return;
       const box=$('Mapping'), s=result.summary;
       const localTime=value=>value?new Date(value).toLocaleString('ru-RU'):'нет сохранённых проектов';
+      if(result.readOnly){
+        const info=el('section');info.className='completion-transfer';info.dataset.compareOnly='1';
+        info.append(el('strong','Сверка выполненных этапов без записи'),
+          el('p','В файле — '+s.sourceDone+' · Совпало — '+s.alreadyDone+' · Требуют проверки — '+s.skippedDone),
+          el('p','Файл — '+localTime(result.sourceTime)+'. Сервер — '+localTime(result.targetTime)+'.'));
+        for(const issue of [...s.skipped,...s.blockedDone])info.append(el('p',issue));
+        if(s.skippedDone)info.append(el('p','Для обновления выберите более свежую базу или проверьте указанные этапы в реестре и подтвердите выполнение по документам.'));
+        box.append(info);status('Файл не новее рабочей базы. Сравнение завершено. Изменений нет.');
+        $('Go').disabled=true;return;
+      }
       box.append(el('p','Последние изменения в файле — '+localTime(result.sourceTime)+'. В системе — '+localTime(result.targetTime)+'.'),
         el('p','Новых проектов: '+s.newProjects+' · Обновляемых: '+s.updatedProjects+' · Новых этапов: '+s.addedStages+' · Обновляемых этапов: '+s.updatedStages));
+      showCompleted(box,s,localTime);
       if(s.retainedDone)box.append(el('p','Сохранён статус «Выполнено» у этапов: '+s.retainedDone));
       if(s.skipped.length){const group=el('details');group.append(el('summary','Пропущено проектов: '+s.skipped.length));for(const item of s.skipped)group.append(el('p',item));box.append(group)}
-      if(!result.canApply){status('Изменений для записи нет.');return}
+      if(!result.canApply&&!s.reviewDone?.length){status('Изменений для записи нет.');return}
       plan=result;checkbox('Источник базы и состав изменений проверены.','trust',box).onchange=updateSignature;
-      updateSignature();status('Введите личный ПИН и комментарий, чтобы подтвердить обновление.');return
+      updateSignature();status(s.reviewDone?.length?'Проверьте спорные статусы до подписания. Повторно применить тот же файл нельзя.':'Введите личный ПИН и комментарий, чтобы подтвердить обновление.');return
     }
     const res=await invoke('exchange_preview',{...args(),choices:null});if(!current())return;
     catalog=res.complete?[]:await invoke('production_list_projects');if(!current())return;
@@ -192,10 +239,21 @@
     if($('Go').disabled)throw Error('Для подписания введите личный ПИН и комментарий и подтвердите источник, если требуется.');
     if(window.ProductionServer){
       let result;
-      try{result=await invoke('exchange_sync_commit',{...args(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}
+      try{result=await invoke('exchange_sync_commit',{...args(),confirmedDone:confirmedDone(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}
       catch(error){if(!/ПИН|PIN|комментар/i.test(String(error)) && live())forgetSource();throw error}
       document.dispatchEvent(new CustomEvent('production-db-imported',{detail:result}));
-      if(live()){forgetSource();$('Pin').value='';status('Обновление сохранено. Добавлено проектов: '+result.summary.newProjects+', этапов: '+result.summary.addedStages+'. Обновлено этапов: '+result.summary.updatedStages+'.')}
+      if(live()){
+        const s=result.summary;forgetSource();$('Pin').value='';
+        status('Обновление сохранено. Новых этапов — '+s.addedStages+', обновлено — '+s.updatedStages+'.');
+        if(Number.isInteger(s.sourceDone)){
+          const receipt=el('section');receipt.className='completion-transfer';
+          receipt.append(el('strong','Выполненных этапов в файле — '+s.sourceDone),
+            el('p','Перенесено — '+s.importedDone+' · Уже выполнено — '+s.alreadyDone+' · Пропущено — '+s.skippedDone+' · Не подтверждено — '+s.unconfirmedDone),
+            el('p','Откройте проект и нажмите «Выполнено», чтобы увидеть все завершённые этапы, включая зависимые.'));
+          for(const issue of [...s.skipped,...s.blockedDone])receipt.append(el('p',issue));
+          $('Mapping').append(receipt);
+        }
+      }
       return
     }
     let result;try{result=await invoke('exchange_commit',{...args(),addProfiles:addProfiles(),choices:choices(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}catch(error){if(/предпросмотр|сопоставление|проект измен/i.test(String(error))&&live())invalidate();throw error}

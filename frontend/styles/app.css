@@ -149,3 +149,16 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
   #xdbFooter.exchange-update-footer #xdbStatus{flex-basis:100%;text-align:left}
   #xdbFooter.exchange-update-footer .btn{width:auto;flex:1 1 auto}
 }
+
+#showDoneStages{border:1px solid #9bcfbb;font-family:inherit;background:#e7f6ed;color:#116544;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#showDoneStages:disabled{opacity:.8;cursor:default;text-decoration:none}
+#showDoneStages[aria-pressed="true"],#showDoneStages:enabled:hover{color:white;background:#116544}
+.stage-filter-hint{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:8px 14px;color:#445367;font-size:13px;background:#f5f8fb}
+.stage-filter-hint[hidden]{display:none!important}
+.completion-transfer{margin:10px 0;padding:12px 16px;line-height:1.4;overflow-wrap:anywhere;border:1px solid #bfdfd3;border-radius:10px;background:#f2faf7;color:#153d37}
+.completion-transfer p{margin:6px 0}
+.completion-transfer summary{font-weight:600}
+.completion-review{max-height:28vh;overflow:auto;padding-right:8px}
+.completion-review .checkline{cursor:pointer;padding:7px 0;border-top:1px solid #cee5dc}
+.completion-review input[type=checkbox]{flex:0 0 18px;height:18px;accent-color:#156649}
+.completion-review small{display:block;margin-top:4px}

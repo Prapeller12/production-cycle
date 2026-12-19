@@ -38,9 +38,49 @@ async function call(command,args={}){
   if(!r.ok||!body.ok)throw Error(command+' '+r.status+' '+body.error);
   return body.result;
 }
+async function firstTransfer(){
+  fs.cpSync(kit,root,{recursive:true});
+  origin=JSON.parse(fs.readFileSync(configFile,'utf8')).publicUrl;
+  await start();
+  await call('network_login',{userId:null,pin:''});
+  const admin=await call('audit_create_user',{input:{displayName:'Администратор получателя',pin,role:'admin',isAdmin:true}});
+  assert.equal((await call('production_list_projects')).length,0);
+  const payload={passphrase:'',data:fs.readFileSync(path.join(fixtures,'newer.db')).toString('base64')};
+  const plan=await call('exchange_sync_preview',{...payload,compareIfStale:true});
+  assert.equal(plan.summary.newProjects,3);
+  assert.equal(plan.summary.addedStages,101);
+  assert.equal(plan.summary.importedDone,3);
+  await call('exchange_sync_commit',{...payload,token:plan.token,trust:true,pin,comment:'Первый перенос в настроенную систему'});
+  const list=()=>call('production_list_projects');
+  const original=await list(), project=original.find(p=>p.name==='Стенд 1');
+  const load=()=>call('production_load_snapshot_by_id',{projectId:project.projectId});
+  const before=await load();
+  assert.equal(project.doneCount,3);
+  assert.deepEqual(before.stages.filter(x=>x.status==='done').map(x=>x.uid).sort(),['QA-SYNC-CHILD','S2','S3']);
+  await call('network_logout');
+  await stop();
+  await start();
+  const users=await call('audit_list_users');
+  assert.equal(users.length,1);
+  await call('network_login',{userId:admin.id,pin});
+  assert.deepEqual((await list()).sort((a,b)=>a.projectId-b.projectId),original.sort((a,b)=>a.projectId-b.projectId));
+  assert.deepEqual(await load(),before);
+  const comparison=await call('exchange_sync_preview',{...payload,compareIfStale:true});
+  assert.equal(comparison.readOnly,true);
+  assert.equal(comparison.summary.alreadyDone,3);
+  assert.equal(comparison.summary.skippedDone,0);
+  await assert.rejects(call('exchange_sync_commit',{...payload,token:plan.token,trust:true,pin,compareIfStale:true,comment:'Повтор'}),/строго более нов/);
+  await call('network_logout');
+  await stop();
+  fs.renameSync(root,path.join(work,'initial-test'));
+  console.log('TRANSFER PASS: admin-only destination, 101 stages, three completed before and after restart, no repeated write');
+}
 async function test(){
+  await firstTransfer();
   fs.cpSync(oldKit,root,{recursive:true});
-  assert.equal(digest(exe),'585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32');
+  const expected={'47875485876':'585d8f2235c3642f0d93ad658f115b7e73fef8ed3761af6f0685855d92afca32',
+                  '49121152387':'ef1493a7ee054ce4c0d2c3023f9d99df8953d3be371ebb80ff73604e25fc4966'};
+  assert.equal(digest(exe),expected[process.argv[5]]);
   const cfg=JSON.parse(fs.readFileSync(configFile,'utf8'));
   assert.equal(cfg.listen,'127.0.0.1:8080');origin=cfg.publicUrl;
   const settingsHash=digest(configFile);
@@ -66,7 +106,7 @@ async function test(){
   assert.ok(backup.valid);
   await stop();
   const keyHash=digest(key);
-  const files=JSON.parse(fs.readFileSync('scripts/browser/security-files.json','utf8'));
+  const files=JSON.parse(fs.readFileSync('scripts/browser/completion-files.json','utf8'));
   for(const name of files){
     assert.ok(name==='BUILD.txt'||name==='production-cycle-server.exe'||/^frontend\/[a-zA-Z0-9_./-]+$/.test(name));
     assert.ok(!name.includes('..'));

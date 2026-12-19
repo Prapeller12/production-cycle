@@ -76,7 +76,7 @@
     <div class="panel-head">
       <span class="title">Реестр этапов</span>
       <span class="summary-chip"><span class="status-dot work"></span>В работе <b id="sumWork">0</b></span>
-      <span class="summary-chip"><span class="status-dot done"></span>Выполнено <b id="sumDone">0</b></span>
+      <button type="button" id="showDoneStages" class="summary-chip" title="Показать выполненные этапы, включая зависимые" aria-pressed="false"><span class="status-dot done"></span>Выполнено <b id="sumDone">0</b></button>
       <span class="summary-chip"><span class="status-dot overdue"></span>Просрочено <b id="sumOverdue">0</b></span>
       <span class="summary-chip"><span class="status-dot new"></span>Не начато <b id="sumNew">0</b></span>
       <span class="summary-chip"><span class="status-dot hold"></span>Приостановлено <b id="sumHold">0</b></span>
@@ -84,6 +84,7 @@
       <label class="hierarchy-switch"><input type="checkbox" id="hideDependentStages"> Скрыть зависимые</label>
       <label class="filter-control" for="completionFilter">Показать <select id="completionFilter"><option value="active">Только невыполненные</option><option value="all">Все этапы</option><option value="done">Только выполненные</option></select></label>
     </div>
+    <div id="stageFilterHint" class="stage-filter-hint" hidden><span id="hiddenStageCount"></span> <button type="button" id="revealStages" class="btn small">Показать все этапы</button></div>
     <div class="table-wrap">
       <div class="scroll-hint">На узком экране строки показаны карточками; все поля сохранены.</div>
       <table class="tree-table" aria-label="Реестр этапов проекта">

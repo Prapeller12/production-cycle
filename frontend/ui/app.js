@@ -105,6 +105,14 @@ function render(showMessage=false){
  if(state.project.name||state.project.orderNo||state.stages.length){body.appendChild(makeRootRow());}
  let visible=0;
  for(const {stage:s,depth} of D.visibleStageRows(state,{hideDependents:hideDependentStages,honorCollapsed:true})){if(stageMatchesFilter(s)){visible++;body.appendChild(makeStageRow(s,depth+1))}}
+ $('showDoneStages').setAttribute('aria-pressed',String(completionFilter==='done'));
+ $('showDoneStages').disabled=!counts.done && completionFilter!=='done';
+ $('showDoneStages').title=completionFilter==='done'?'Вернуться ко всем этапам':'Показать выполненные этапы, включая зависимые';
+ const hidden=state.stages.length-visible;
+ $('stageFilterHint').hidden=!hidden || (visible>0 && completionFilter!=='active');
+ $('hiddenStageCount').textContent=visible===0
+   ? 'В реестре '+state.stages.length+' эт. Все строки скрыты фильтром или свёрнуты.'
+   : 'Показано '+visible+' из '+state.stages.length+'. '+(counts.done?'Фильтр скрывает выполненные этапы ('+counts.done+').':'Часть этапов свёрнута или скрыта.');
  $('emptyState').style.display=state.stages.length?'none':'block';placePrimaryStageButton();
  renderGantt();
  scheduleNetworkDraft();
@@ -168,7 +176,12 @@ function deleteStage(u){const s=byUid(u);if(!s)return;const kids=childrenOf(u);c
 function clearMessage(){const area=$('messageArea');area.innerHTML='';area.classList.remove('visible')}
 function message(type,text){const area=$('messageArea');area.innerHTML=`<div class="notice ${type}"><span>${escapeHtml(text)}</span><button class="notice-close" aria-label="Закрыть уведомление">${icon('close')}</button></div>`;area.classList.add('visible');area.querySelector('.notice-close').onclick=clearMessage;if(type!=='err')setTimeout(()=>{if(area.textContent.includes(text))clearMessage()},8500)}
 function messageWithAction(type,text,label,action){const area=$('messageArea');area.innerHTML=`<div class="notice ${type}"><span>${escapeHtml(text)}</span><button class="btn small" data-notice-action>${icon('chevron-right')}${escapeHtml(label)}</button><button class="notice-close" aria-label="Закрыть уведомление">${icon('close')}</button></div>`;area.classList.add('visible');area.querySelector('[data-notice-action]').onclick=()=>{action();clearMessage()};area.querySelector('.notice-close').onclick=clearMessage}
-function showAllStages(){completionFilter='all';$('completionFilter').value='all';$('ganttCompletionFilter').value='all';render()}
+function selectStageFilter(mode,reveal=false){
+ completionFilter=mode;$('completionFilter').value=mode;$('ganttCompletionFilter').value=mode;
+ if(reveal){setDependentStageVisibility(false);state.collapsed={}}
+ render();
+}
+function showAllStages(){selectStageFilter('all',true)}
 async function showValidation(){let v;try{v=await B.validate(state)}catch(e){v={errors:['Backend: '+e],warnings:[]}}if(v.errors.length)message('err','Проверка не пройдена: '+v.errors.join(' · '));else if(v.warnings.length)message('warn','Ошибок нет: '+v.warnings.join(' · '));else message('ok','Проверка пройдена. Структура готова к экспорту двух TXT.');return v}
 
 function reportGeneratedAt(){const d=new Date(),p=n=>String(n).padStart(2,'0');return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`}
@@ -398,6 +411,9 @@ document.addEventListener('production-db-imported',async event=>{
   const epoch=networkEpoch,id=state.databaseId;
   const changed=event.detail.projects.some(project=>project.target===id&&project.changed);
   try{
+    if(changed&&savedSnapshot!==J.fingerprint(state)){
+      message('warn','В базе сохранено обновление. На экране остался ваш черновик. Сверьте его с обновлённым проектом перед сохранением.');
+    }
     if(changed&&savedSnapshot===J.fingerprint(state)){
       const candidate=await B.loadById(id);
       if(epoch!==networkEpoch)return;
@@ -845,7 +861,9 @@ $('stageStatus').onchange=updateCompletionScope;$('completionScope').onchange=up
 $('refreshBackupsBtn').onclick=loadBackups;$('createBackupBtn').onclick=createBackup;
 $('dictionaryKind').onchange=loadDictionary;$('dictionarySearch').oninput=renderDictionary;
 $('deadlineSearch').oninput=renderDeadlineControl;$('refreshDeadlinesBtn').onclick=showDeadlineControl;
-$('completionFilter').onchange=e=>{completionFilter=e.target.value;$('ganttCompletionFilter').value=completionFilter;render()};$('ganttCompletionFilter').onchange=e=>{completionFilter=e.target.value;$('completionFilter').value=completionFilter;render()};
+$('completionFilter').onchange=$('ganttCompletionFilter').onchange=e=>selectStageFilter(e.target.value,e.target.value!=='active');
+$('showDoneStages').onclick=()=>selectStageFilter(completionFilter==='done'?'all':'done',true);
+$('revealStages').onclick=showAllStages;
 $('toggleStructureBtn').onclick=toggleStructure;$('printStructureBtn').onclick=printStructure;$('ganttScale').onchange=e=>{ganttScale=e.target.value;renderGantt()};$('printGanttA4Btn').onclick=()=>printGantt('A4');$('printGanttA3Btn').onclick=()=>printGantt('A3');
 $('importExcelFile').onchange=e=>{importFile=e.target.files[0]||null;$('importExcelName').textContent=importFile?importFile.name:'Выберите файл .xlsx';updateImportPreview()};$('confirmImportBtn').onclick=confirmImport;$('downloadImportTemplateBtn').onclick=downloadImportTemplate;$('hintsBtn').onclick=()=>openOnboarding(0);$('projectSearchForm').onsubmit=event=>{event.preventDefault();showProjects()};
 document.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>{previewKind=b.dataset.preview;document.querySelectorAll('.preview-tab').forEach(x=>x.classList.toggle('active',x===b));updatePreview()});

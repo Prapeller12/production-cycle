@@ -17,7 +17,7 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   fs.copyFileSync(path.join(fixtures,'newer.db'),full);
   // Business fields and signatures come from the Rust fixture. Advance only the
   // physical save times after this browser's other tests have written local data.
-  const script="import sqlite3,sys,datetime; c=sqlite3.connect(sys.argv[1]); t=datetime.datetime.now(datetime.timezone.utc).isoformat(); c.execute('update production_cycle set updated_at=? where id=1',(t,)); c.execute('update production_stage set updated_at=? where cycle_id=1',(t,)); c.commit(); c.close()";
+  const script="import sqlite3,sys,datetime; c=sqlite3.connect(sys.argv[1]); t=datetime.datetime.now(datetime.timezone.utc).isoformat(); c.execute('update production_cycle set updated_at=? where id=1',(t,)); c.execute('update production_stage set updated_at=? where cycle_id=1',(t,)); c.execute(\"update production_stage set updated_at='2026-01-02T00:00:00Z' where cycle_id=1 and uid='S3'\"); c.commit(); c.close()";
   execFileSync('python',['-c',script,full]);
   const payload=file=>({data:fs.readFileSync(file).toString('base64'),passphrase:''});
   await assert.rejects(call(page,'exchange_sync_preview',payload(first)),/строго более нов/);
@@ -28,6 +28,14 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   await click(page,'#xdbInspect');
   await page.waitForSelector('[data-trust]');
   assert.equal(await page.$$eval('#xdbMapping select',nodes=>nodes.length),0);
+  const review=await call(page,'exchange_sync_preview',payload(full));
+  assert.equal(review.summary.sourceDone,3);
+  assert.equal(review.summary.importedDone,2);
+  assert.equal(review.summary.reviewDone.length,1);
+  assert.match(review.summary.reviewDone[0].label,/Операция 3/);
+  assert.equal(await page.$eval('[data-review-id]',node=>node.checked),false);
+  await click(page,'[data-review-id]');
+  assert.match(await page.$eval('[data-done-result]',node=>node.textContent),/— 3/);
   await click(page,'[data-trust]');
   await fill(page,'#xdbPin','000000');
   await fill(page,'#xdbComment','Проверка обновления');
@@ -35,6 +43,12 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   await page.waitForFunction(()=>/ПИН|PIN/.test(document.querySelector('#xdbStatus').textContent) && /еверн/.test(document.querySelector('#xdbStatus').textContent));
   await fill(page,'#xdbPin','837492');await click(page,'#xdbGo');
   await page.waitForFunction(()=>document.querySelector('#xdbStatus').textContent.includes('Обновление сохранено'));
+  assert.match(await page.$eval('#xdbMapping',node=>node.textContent),/Перенесено — 3/);
+  await (await page.$('#xdbFile')).uploadFile(full);
+  await click(page,'#xdbInspect');
+  await page.waitForSelector('[data-compare-only]');
+  assert.match(await page.$eval('[data-compare-only]',el=>el.textContent),/Совпало — 3/);
+  assert.equal(await page.$eval('#xdbGo',el=>el.disabled),true);
   await click(page,'#xdbClose');
   const catalog=await call(page,'production_list_projects');
   const project=catalog.find(p=>p.name==='Стенд 1');
@@ -42,6 +56,22 @@ async function verifySync({page:original,root,temp,name,fixtures,call,fill,click
   assert.equal(saved.stages.filter(s=>s.uid==='QA-SYNC-CHILD').length,1);
   assert.equal(saved.stages.find(s=>s.uid==='QA-SYNC-CHILD').parentUid,'S1');
   const main=saved.stages.find(s=>s.uid==='S1');assert.equal(main.status,'work');assert.equal(main.deadline,'2026-12-24');
+  assert.equal(project.doneCount,3);
+  const report=await call(page,'production_get_management_report',{snapshot:saved});
+  const completed=report.stages.filter(s=>s.stage.status==='done');
+  assert.deepEqual(completed.map(s=>s.stage.uid).sort(),['QA-SYNC-CHILD','S2','S3']);
+  assert.ok(completed.every(s=>s.completionConfirmation.signatureValid && s.completionConfirmation.documentReference==='№ QA-703'));
+  await click(page,'#loadJsonBtn');
+  await click(page,'[data-open-project-id="'+project.projectId+'"]');
+  await page.waitForFunction(()=>document.querySelector('#sumDone').textContent==='3');
+  assert.equal(await page.$eval('#completionFilter',el=>el.value),'active');
+  assert.equal(await page.$('#treeBody [data-stage-uid="S2"]'),null);
+  await click(page,'#hideDependentStages');
+  await click(page,'#showDoneStages');
+  assert.equal(await page.$$eval('#treeBody [data-stage-uid]',els=>els.length),3);
+  assert.equal(await page.$eval('#ganttCompletionFilter',el=>el.value),'done');
+  await click(page,'#showDoneStages');
+  assert.equal(await page.$$eval('#treeBody [data-stage-uid]',els=>els.length),52);
   await assert.rejects(call(page,'exchange_sync_preview',payload(full)),/строго более нов/);
   assert.ok(fs.existsSync(path.join(root,'server-data','backups','production-cycle_before-project-sync_latest.db')));
   await call(page,'network_logout');
