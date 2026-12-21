@@ -1,0 +1,26 @@
+name: Project exchange for browser server and standalone Windows
+on:
+  push:
+    branches: [browser/single-project-20261221]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            server/target
+          key: single-project-${{ runner.os }}-${{ hashFiles('server/Cargo.toml','server/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            single-project-${{ runner.os }}-
+            secure-web-${{ runner.os }}-
+      - name: Confirm deployed reconciliation tests before changing the importer
+        run: cargo test --release --manifest-path server/Cargo.toml --locked project_sync
