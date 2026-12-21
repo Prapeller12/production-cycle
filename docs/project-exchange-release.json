@@ -1,0 +1,121 @@
+{
+  "commit": "2cd0f3f9ebe2f029d9610acaa1a79de67753126c",
+  "run": "50753045460",
+  "serverUpdate": {
+    "file": "ProductionCycle_Project_Server_Update_x64.zip",
+    "sha256": "b338e86ba234e05ad5ce6b1523dd9981a3ce8c23f82118a649d8caf1f22c488a",
+    "size": 5655075,
+    "exe": {
+      "size": 12080640,
+      "sha256": "f20add5fdbf275d2a66ba3c721a5a4154319857283d80578f502ddff145434e1",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "production-cycle-server.exe",
+      "frontend/browser.html",
+      "frontend/browser-app.js",
+      "frontend/index.html",
+      "frontend/services/backend.js",
+      "frontend/styles/user-administration.css",
+      "frontend/ui/app.js",
+      "frontend/styles/app.css",
+      "frontend/ui/db-exchange.js",
+      "frontend/styles/report-print.css",
+      "frontend/services/browser-transport.js",
+      "frontend/ui/project-exchange.js"
+    ],
+    "previousServerSHA256": "f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84",
+    "fullServerSHA256": "55c1eed7da4b088a1b68651db057b56de65c91137fa9c6161263e4f0b5d5c661"
+  },
+  "standalone": {
+    "file": "ProductionCycle_Project_Autonomous_x64.zip",
+    "sha256": "6931cb673ebfbcb267d94322b817f675596892ae3f5e42a007825f99a68026ad",
+    "size": 6009050,
+    "exe": {
+      "size": 13520384,
+      "sha256": "0dc5e2f5e3cfc040d4bbda616db685991ec321df3925d640821e94a9528fc6d9",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "ProductionCycle.exe",
+      "Stop.cmd",
+      "КАК ЗАПУСТИТЬ.txt"
+    ]
+  },
+  "sourceTree": "d31084b86b42ed6859faef92fe052886e8d4d0c0",
+  "workflow": "https://github.com/Prapeller12/production-cycle/actions/runs/50753045460",
+  "scope": "Windows x64. Existing server overlay and independent personal build. No production data.",
+  "serverOverlayCheck": {
+    "baseline": "ProductionCycle_Server_2026-12-19_Windows_x64.zip",
+    "changedFiles": [
+      "BUILD.txt",
+      "frontend/browser-app.js",
+      "frontend/browser.html",
+      "frontend/index.html",
+      "frontend/services/browser-transport.js",
+      "frontend/styles/app.css",
+      "frontend/ui/app.js",
+      "frontend/ui/db-exchange.js",
+      "frontend/ui/project-exchange.js",
+      "production-cycle-server.exe"
+    ],
+    "allUnpackedFilesEqualAfterOverlay": true,
+    "unpackedFiles": 89
+  },
+  "browserChecks": [
+    {
+      "engine": "edge",
+      "version": "Edg/159.0.4402.55",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "errors": [],
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "chrome",
+      "version": "Chrome/159.0.8154.59",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "errors": [],
+      "runner": "windows-2025"
+    },
+    {
+      "engine": "firefox",
+      "version": "firefox/162.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "errors": [],
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "yandex",
+      "version": "YaBrowser/26.10.0.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "errors": [],
+      "runner": "windows-2022"
+    }
+  ],
+  "windowsTests": {
+    "javascriptPassed": 79,
+    "rustPassed": 75,
+    "rustIgnored": 6,
+    "rustFailed": 0,
+    "javascriptFailed": 0
+  },
+  "clientWindowsTested": false
+}
