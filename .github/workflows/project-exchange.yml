@@ -5,11 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  baseline:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-22.04, windows-2022]
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -22,5 +20,44 @@ jobs:
           restore-keys: |
             single-project-${{ runner.os }}-
             secure-web-${{ runner.os }}-
-      - name: Confirm deployed reconciliation tests before changing the importer
-        run: cargo test --release --manifest-path server/Cargo.toml --locked project_sync
+      - name: Verify field review and build a reader for private offline regression
+        shell: bash
+        run: |
+          cargo test --release --locked --manifest-path server/Cargo.toml project_sync
+          cp "$(find server/target/release/deps -maxdepth 1 -type f -name 'production_cycle_server-*' -executable -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)" /tmp/check-project
+          sha256sum /tmp/check-project
+      - uses: actions/upload-artifact@v4
+        with:
+          name: check-project
+          path: /tmp/check-project
+          retention-days: 2
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            server/target
+          key: single-project-${{ runner.os }}-${{ hashFiles('server/Cargo.toml','server/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            single-project-${{ runner.os }}-
+            secure-web-${{ runner.os }}-
+      - name: Check domain and server rules
+        shell: pwsh
+        run: |
+          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path server/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
+          cargo test --release --locked --manifest-path server/Cargo.toml generate_browser_transfer_fixture -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-input
+          path: ${{ runner.temp }}/fixture/
+          retention-days: 3

@@ -50,7 +50,7 @@ impl App {
         // All project writes run under this host's mutex. Invalidate on every
         // write path, even if a partially completed operation returns an error.
         if matches!(command,"audit_save_snapshot"|"audit_delete_project"|"audit_replace_dictionary_value"
-            |"exchange_sync_commit"|"exchange_bootstrap_commit"|"backup_restore") {
+            |"exchange_single_commit"|"exchange_sync_commit"|"exchange_bootstrap_commit"|"backup_restore") {
             self.revisions.clear();
         }
         if command.starts_with("exchange_") {return self.exchange(command,&args,token,local);}

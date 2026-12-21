@@ -8,7 +8,13 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path="single_project.rs"]
+pub(crate) mod single;
+#[path="field_review.rs"]
+mod review;
+
 type Time = DateTime<Utc>;
+type Approval = (String,String,String,bool,Vec<String>);
 const WATERMARK: &str = "project-sync:accepted-content-time:v1";
 
 fn instant(s: &str) -> R<Time> {
@@ -161,10 +167,13 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
     Ok((next,stamps,added,updated,retained))
 }
 fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,compare_if_stale:bool,
-        proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>)->R<(Value,Vec<Write>)> {
+        proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>,only:Option<i64>,fields:&[String])->R<(Value,Vec<Write>)> {
     let incoming=entries(src)?;let local=entries(dst)?;
-    let latest=incoming.iter().filter(|e|!e.removed).map(|e|e.time).max().ok_or("В файле нет действующих проектов.")?;
-    let previous=clock(dst,&local)?;
+    let selected=|e:&&Entry|!e.removed && only.is_none_or(|id|e.id==id);
+    let latest=incoming.iter().filter(selected).map(|e|e.time).max().ok_or("Выбранный проект отсутствует или удалён.")?;
+    // Never use the global watermark as the clock of an individual project.
+    let previous=if only.is_some(){None}else{clock(dst,&local)?};
+    let mut selection=Value::Null;
     let read_only=compare_if_stale && previous.is_some_and(|v|latest<=v);
     if !read_only {fresh(latest,previous)?;}
     let mut sources=BTreeMap::new();
@@ -172,7 +181,7 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
     let mut hash_ids=BTreeMap::<&str,BTreeSet<i64>>::new();
     for e in &local{for h in &e.hashes{hash_ids.entry(h).or_default().insert(e.id);}}
     let mut summary=Summary::default();let mut writes=Vec::new();let mut occupied=BTreeSet::new();let mut revisions=Vec::new();
-    for s in incoming.iter().filter(|p|!p.removed){
+    for s in incoming.iter().filter(selected){
         let label=if sources[&key(s)]>1 {
             format!("{} · {} · проект № {} в файле",s.order,s.name,s.id)
         } else {format!("{} · {}",s.order,s.name)};
@@ -189,6 +198,16 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
             else if ids.is_empty() && matches.is_empty() {None}
             else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
             else {summary.skip(&label,"неоднозначное совпадение проектов",completed);continue};
+        if only.is_some() {
+            if let Some(d)=dest {
+                if d.removed {return Err("В принимающей базе этот проект удалён. Автоматическое восстановление запрещено.".into())}
+                let before=snapshot(dst,d.id)?;
+                return review::compare(s,&from,d,before,source_id,admin_id,fields,
+                    proofs.get(&s.guid).cloned().unwrap_or_default());
+            }
+            if !fields.is_empty(){return Err("Проект для сравнения больше не найден. Повторите проверку.".into())}
+            selection=json!({"id":s.id,"name":s.name,"order":s.order,"stages":from.stages.len(),"target":null});
+        }
         if read_only {
             if completed==0 {continue}
             let Some(d)=dest else {summary.skip(&label,"проект не найден",completed);continue};
@@ -293,33 +312,52 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
     if read_only {
         return Ok((json!({"readOnly":true,"canApply":false,"summary":summary,"sourceTime":latest,"targetTime":previous}),vec![]))
     }
-    let token=hash(&bytes(&(source_id,admin_id,latest,previous,&summary,revisions))?);
-    Ok((json!({"token":token,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":writes.iter().any(|w|w.automatic)}),writes))
+    if only.is_some() {
+        if let Some(reason)=summary.skipped.first(){return Err(format!("Импорт остановлен. {reason}"))}
+        if writes.len()!=1 || summary.new_projects!=1 {
+            return Err("Для приёма требуется ровно один однозначно определённый проект.".into())
+        }
+        if let Some(w)=writes.first(){selection["changes"]=single::changes(w);}
+    }
+    let token=hash(&bytes(&(source_id,only,admin_id,latest,previous,&summary,revisions,&selection))?);
+    Ok((json!({"token":token,"singleProject":selection,"sourceTime":latest,"targetTime":previous,"summary":summary,"canApply":writes.iter().any(|w|w.automatic)}),writes))
 }
 
 pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool,Vec<String>)>)->R<Value>{
-    execute(db,user,data,pass,approval,false)
+    execute(db,user,data,pass,approval,false,None)
 }
 
 pub fn inspect(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String)->R<Value>{
-    execute(db,user,data,pass,None,true)
+    execute(db,user,data,pass,None,true,None)
+}
+
+pub fn one(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,id:i64,approval:Option<Approval>)->R<Value>{
+    if id<1 {return Err("Выберите один проект из файла.".into())}
+    execute(db,user,data,pass,approval,false,Some(id))
 }
 
 fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,
-           approval:Option<(String,String,String,bool,Vec<String>)>,compare_if_stale:bool)->R<Value>{
+           approval:Option<Approval>,compare_if_stale:bool,only:Option<i64>)->R<Value>{
     if user.role!="admin"||!user.active||user.deleted{return Err("Обновлять базу проектов может только администратор.".into())}
     if data.len()>exchange_file::MAX*4/3+8{return Err("Превышен допустимый размер базы.".into())}
     let raw=STANDARD.decode(data).map_err(err)?;let file_id=hash(&raw);
-    let packet=exchange_file::read(&raw,&pass)?;let legacy=packet.kind=="legacy";
-    let image=packet.image.as_ref().ok_or("Выберите полную базу с датами сохранения проектов и этапов.")?;
-    let mut source=Connection::open_in_memory().map_err(err)?;image.write_new(&mut source)?;
-    let proofs:BTreeMap<_,_>=image.project_proofs()?.into_iter().collect();
-    for list in proofs.values(){audit::transfer_history::verify_chain(list)?;}
+    let source=single::read(&raw,&pass,only.is_some())?;
+    let legacy=source.legacy;
+    let notes=if let Some(id)=only { single::notes(&source.c,id)? } else {vec![]};
     let mut c=db.conn.lock().map_err(err)?;
     let tx=c.transaction_with_behavior(if approval.is_some(){TransactionBehavior::Immediate}else{TransactionBehavior::Deferred}).map_err(err)?;
-    let (mut report,writes)=plan(&source,&tx,legacy,&file_id,user.id,compare_if_stale && approval.is_none(),&proofs)?;
+    let fields=approval.as_ref().filter(|_|only.is_some()).map(|a|a.4.as_slice()).unwrap_or_default();
+    let (mut report,writes)=plan(&source.c,&tx,legacy,&file_id,user.id,compare_if_stale && approval.is_none(),&source.proofs,only,fields)?;
+    let manual=report["singleProject"]["manual"]==true;
+    let notes=if manual{vec![]}else{notes};
+    if only.is_some() {
+        report["singleProject"]["notes"]=json!(notes.len());
+        report["singleProject"]["fingerprint"]=json!(source.fingerprint);
+        report["singleProject"]["sender"]=json!(source.sender);
+    }
     let Some((token,pin,comment,trust,selected))=approval else{return Ok(report)};
     if !trust||Some(token.as_str())!=report["token"].as_str()||writes.is_empty(){return Err("Состав базы изменился или нет изменений. Повторите предпросмотр и подтвердите источник.".into())}
+    let selected=if only.is_some(){vec![]}else{selected};
     let mut picked:BTreeSet<_>=selected.iter().cloned().collect();
     if picked.len()!=selected.len(){return Err("Этап указан дважды.".into())}
     let mut confirmed=0usize;
@@ -355,14 +393,21 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     let mut changed=Vec::new();
     for w in approved{
         let id=save_snapshot_tx(&tx,&w.after).map_err(err)?;
+        // An individually approved correction is a NEW local save. Never backdate it.
+        if !manual {
         tx.execute("UPDATE production_cycle SET created_at=?,updated_at=? WHERE id=?",params![w.project.created,w.project.updated,id]).map_err(err)?;
         for (uid,st) in w.stages{
             tx.execute("UPDATE production_stage SET created_at=?,updated_at=? WHERE cycle_id=? AND uid=?",params![st.created,st.updated,id,uid]).map_err(err)?;
+        }
         }
         if w.before.is_none() && !legacy {
             tx.execute("UPDATE exchange_project SET guid=? WHERE project_id=?",params![w.source_key,id]).map_err(err)?;
         }
         audit::transfer_history::import(&tx,id,&w.hashes)?;
+        for note in &notes {
+            let (state,_)=crate::db_exchange::add_note(&tx,id,&w.after,note)?;
+            if state=="needs_review" {return Err("Не удалось сопоставить подписанное примечание с этапом. Изменения отменены.".into())}
+        }
         changed.push(json!({"target":id,"changed":true}));
         let saved=snapshot(&tx,id)?;
         let completed=|p:&ProductionSnapshot|p.stages.iter().filter(|s|s.status==StageStatus::Done)
@@ -370,16 +415,19 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         if saved.stages.len()!=w.after.stages.len() || completed(&saved)!=completed(&w.after) {
             return Err("Не все выполненные этапы сохранены. Обновление отменено.".into())
         }
-        audit::record_exchange(&tx,user.id,&pin,id,&comment,w.before.as_ref(),&saved)?;
+        let reason=if only.is_some(){format!("Перенос проекта [{}] · {}",&file_id[..16],comment.trim())}else{comment.clone()};
+        audit::record_exchange(&tx,user.id,&pin,id,&reason,w.before.as_ref(),&saved)?;
     }
-    tx.execute("INSERT OR REPLACE INTO exchange_files(id,digest) VALUES(?,?)",params![WATERMARK,report["sourceTime"].as_str()]).map_err(err)?;
+    if only.is_none(){
+        tx.execute("INSERT OR REPLACE INTO exchange_files(id,digest) VALUES(?,?)",params![WATERMARK,report["sourceTime"].as_str()]).map_err(err)?;
+    }
     tx.commit().map_err(err)?;report["projects"]=json!(changed);report["applied"]=json!(true);Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture()->ProductionSnapshot {
+    pub(super) fn fixture()->ProductionSnapshot {
         serde_json::from_value(json!({
             "project":{"name":"Учебный проект","orderNo":"501","initiator":"Отдел","executor":"Группа","enterprise":"Площадка","start":"2026-01-01","deadline":"2026-12-31"},
             "stages":[{"uid":"alpha","seq":1,"sort":1,"parentUid":null,"title":"Проверка","executor":"Группа","addressees":"Служба","start":"2026-01-01","deadline":"2026-12-14","status":"new","comment":""}],"nextSeq":2
@@ -445,3 +493,7 @@ mod tests {
         assert!(merge(&source,&incoming,&target,&local).is_err());
     }
 }
+
+#[cfg(test)]
+#[path="single_project_tests.rs"]
+mod single_tests;

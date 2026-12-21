@@ -11,6 +11,22 @@ impl App {
             }
             None
         } else { Some(self.signed_user(token)?) };
+        if command.starts_with("exchange_single_") {
+            use crate::project_sync::single;
+            let actor=user.as_ref().ok_or("Войдите под профилем администратора.")?;
+            return match command {
+                "exchange_single_list"=>value(single::list(&self.db,actor)?),
+                "exchange_single_catalog"=>value(single::inspect(actor,arg(args,"data")?,arg(args,"passphrase")?)?),
+                "exchange_single_preview" | "exchange_single_commit"=>{
+                    let approval=if command=="exchange_single_commit" {
+                        Some((arg(args,"token")?,arg(args,"pin")?,arg(args,"comment")?,arg(args,"trust")?,
+                            arg::<Option<Vec<String>>>(args,"selectedFields")?.unwrap_or_default()))
+                    }else{None};
+                    value(crate::project_sync::one(&self.db,actor,arg(args,"data")?,arg(args,"passphrase")?,arg(args,"projectId")?,approval)?)
+                }
+                _=>Err("Неизвестная операция с проектом.".into())
+            }
+        }
         if matches!(command, "exchange_sync_preview" | "exchange_sync_commit") {
             let actor=user.as_ref().ok_or("Войдите под профилем администратора.")?;
             if command=="exchange_sync_preview" && args.get("compareIfStale").and_then(Value::as_bool)==Some(true) {
@@ -46,18 +62,28 @@ impl App {
             return Err("Полную базу может скачать только администратор.".into());
         }
         let actor_id=actor.id;
-        let session=LocalSession::new(Some(actor));
+        let project:Option<i64>=match args.get("scope").and_then(Value::as_str){
+            Some("project")=>Some(arg(args,"projectId")?),
+            Some("database")|None if args.get("projectId").is_none() && (args.get("scope").is_none()||args["scope"]=="database")=>None,
+            _=>return Err("Укажите состав выгрузки.".into())
+        };
         let directory=tempfile::tempdir_in(&self.data).map_err(|e|e.to_string())?;
         let paths=crate::infrastructure::portable::Paths{exports:directory.path().to_owned()};
-        let name=exchange::exchange_export(arg(args,"pin")?,arg(args,"passphrase")?,&self.db,&session,&self.mode,&paths)?;
+        let name=if let Some(id)=project {
+            crate::project_sync::single::export(&self.db,&actor,id,&arg::<String>(args,"pin")?,&arg::<String>(args,"passphrase")?,directory.path())?
+        } else {
+            let session=LocalSession::new(Some(actor));
+            exchange::exchange_export(arg(args,"pin")?,arg(args,"passphrase")?,&self.db,&session,&self.mode,&paths)?
+        };
         let path=std::path::Path::new(&name);
         let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
         let name=path.file_name().and_then(|v|v.to_str()).ok_or("Нет имени файла")?.to_owned();
         // This records preparation for release, not completion of a browser download.
         // Never log a passphrase or a PIN. Fail closed if writing the receipt fails.
         use std::io::Write;
-        let record=serde_json::json!({"at":chrono::Utc::now().to_rfc3339(),"actorId":actor_id,
+        let mut record=serde_json::json!({"at":chrono::Utc::now().to_rfc3339(),"actorId":actor_id,
             "event":"full_export_prepared","bytes":file.metadata().map_err(|e|e.to_string())?.len()});
+        if let Some(id)=project{record["event"]=serde_json::json!("project_export_prepared");record["projectId"]=serde_json::json!(id);}
         let mut history=std::fs::OpenOptions::new().create(true).append(true)
             .open(self.data.join("export-history.jsonl"))
             .map_err(|_|"Не удалось открыть журнал выдачи базы.".to_string())?;

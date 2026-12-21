@@ -4,7 +4,7 @@ use super::*;
 use crate::exchange_core::{err, R};
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Proof {
     pub seq: i64,
     pub payload: String,

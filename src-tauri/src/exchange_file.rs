@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OpenFlags};
 use std::{io::Write, path::Path};
 pub const MAX: usize = 256 * 1024 * 1024;
 const LEGACY_LIMIT: usize = 48 * 1024 * 1024;
-fn ordinary(c: &Connection, name: &str) -> R<bool> {
+pub(crate) fn ordinary(c: &Connection, name: &str) -> R<bool> {
     c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1)",[name],|r|r.get(0)).map_err(err)
 }
 pub fn write(path: &Path, p: &Packet, signature: &str, pass: &str) -> R<()> {
@@ -118,6 +118,12 @@ fn legacy(c: &Connection, id: String) -> R<Packet> {
     })
 }
 pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
+    with_reader(raw, pass, |c| read_database(c, raw))
+}
+
+// Project files and complete databases share the read-only SQLCipher reader.
+// Keep the encrypted temporary file alive until its last statement has closed.
+pub(crate) fn with_reader<T>(raw:&[u8],pass:&str,reader:impl FnOnce(&Connection)->R<T>)->R<T> {
     if raw.is_empty() || raw.len() > MAX {
         return Err("Размер файла должен быть от 1 байта до 256 МиБ.".into());
     }
@@ -169,6 +175,14 @@ pub fn read(raw: &[u8], pass: &str) -> R<Packet> {
         .map_err(err)?;
     if health != "ok" {
         return Err("Копия повреждена.".into());
+    }
+    reader(&c)
+}
+
+pub(crate) fn read_database(c:&Connection, raw:&[u8])->R<Packet> {
+    let plain=raw.starts_with(b"SQLite format 3\0");
+    if ordinary(c, "single_project")? {
+        return Err("Выбран отдельный проект. Откройте «Импорт проекта» после входа администратором.".into());
     }
     if !ordinary(&c, "exchange_header")? {
         if ordinary(&c, "projects")? {

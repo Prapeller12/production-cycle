@@ -1052,7 +1052,7 @@ pub fn exchange_bootstrap_commit(
         tx.commit().map_err(err)
     })
 }
-fn add_note(
+pub(crate) fn add_note(
     tx: &Transaction,
     id: i64,
     snap: &ProductionSnapshot,
