@@ -1,0 +1,137 @@
+'use strict';
+// Run only on disposable Windows runners using QA-only data.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {spawn,execFileSync}=require('node:child_process');
+const {setTimeout:sleep}=require('node:timers/promises');
+const [top,engine,fixtures,proof]=process.argv.slice(2);
+const errors=[],hosts=[],download=path.join(top,'downloads'),pin='574281',passphrase='QA-Project-Transfer-024';
+let page,browser,step='startup';
+async function until(fn,what){for(let i=0;i<230;i++){if(await fn())return;await sleep(150)}throw Error(what)}
+const invoke=(name,args={})=>page.evaluate((n,a)=>window.ProductionServer.invoke(n,a),name,args);
+const wait=s=>page.waitForSelector(s,{visible:true});
+const click=async s=>{await wait(s);await page.$eval(s,n=>{if(n.disabled)throw Error('Disabled '+n.id);n.click()})};
+const fill=async(s,x)=>{await wait(s);await page.$eval(s,(n,v)=>{n.value=v;for(const t of ['input','change'])n.dispatchEvent(new Event(t,{bubbles:true}))},x)};
+const snap=file=>page.screenshot({path:path.join(proof,file+'.png')});
+async function host(isPC){
+  const root=path.join(top,isPC?'pc':'web');
+  const exe=path.join(root,isPC?'ProductionCycle.exe':'production-cycle-server.exe');
+  const args=isPC?[]:['--root',root];
+  const child=spawn(exe,[...args,'--serve'],{cwd:root,stdio:['ignore','inherit','inherit']});
+  hosts.push({args,child,exe});
+  const url='http://127.0.0.1:'+(isPC?18081:8080);
+  await until(async()=>{if(child.exitCode!=null)throw Error('Process stopped '+child.exitCode);try{return (await fetch(url+'/health')).ok}catch{return false}},'Server not available');
+  page=await browser.newPage();page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(22000);await page.setViewport({width:1366,height:860});
+  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await fill('#newAuditUserName',isPC?'Тест автономной базы':'Тест сервера');
+  await fill('#newAuditUserPin',pin);await fill('#newAuditUserPinConfirm',pin);await click('#createAuditUserBtn');
+  await wait('#auditUserError .ok');await sleep(450);
+  await page.evaluate(()=>document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click());
+  await click('#registryTab');
+  assert.equal((await invoke('production_list_projects')).length,0);
+  return (await invoke('audit_list_users'))[0];
+}
+async function open(){
+  await page.evaluate(()=>{document.querySelector('#onboardingModal.open [data-close="onboardingModal"]')?.click();document.querySelector('details.more-actions').open=true;document.querySelector('#importBtn').click()});
+  await wait('#exchangeDbModal.open');
+}
+async function exported(ext){
+  await fill('#xdbPass',passphrase);await fill('#xdbPin',pin);await click('#xdbGo');
+  await until(()=>fs.readdirSync(download).some(n=>n.endsWith(ext))&&!fs.readdirSync(download).some(n=>/\.part$|\.crdownload$/.test(n)),'No download '+ext);
+  const file=path.join(download,fs.readdirSync(download).find(n=>n.endsWith(ext)));
+  assert(fs.statSync(file).size>500);
+  await page.waitForFunction(()=>document.querySelector('#xdbPass').value==='');
+  return file;
+}
+async function receive(file,one=true,secret=passphrase){
+  await click(one?'#xdbSingleImport':'#xdbImportTab');
+  await (await page.$('#xdbFile')).uploadFile(file);
+  if(secret)await fill('#xdbPass',secret);
+  await click('#xdbInspect');
+}
+async function approve(){
+  await click('#xdbMapping [data-trust]');await fill('#xdbComment','Подтверждение выбранных данных');await fill('#xdbPin',pin);
+  await click('#xdbGo');await wait('#xdbProjectReceipt');
+}
+const load=projectId=>invoke('production_load_snapshot_by_id',{projectId});
+async function run(){
+  assert(process.env.GITHUB_ACTIONS==='true');
+  fs.mkdirSync(download);
+  const puppeteer=await import('puppeteer-core'),binary=process.env['PC_'+engine.toUpperCase()];
+  assert(binary&&fs.existsSync(binary));
+  if(engine==='yandex'){
+    try{browser=await require('./yandex.cjs').launchYandexWindow(puppeteer,binary,top,download,'about:blank')}catch(e){console.log(e.message)}
+  }
+  if(!browser)browser=await puppeteer.launch({executablePath:binary,browser:engine==='firefox'?'firefox':'chrome',headless:true,waitForInitialPage:false,timeout:60000,...(engine==='firefox'?{extraPrefsFirefox:{'browser.download.folderList':2,'browser.download.dir':download,'browser.download.useDownloadDir':true,'browser.helperApps.neverAsk.saveToDisk':'application/octet-stream'}}:{downloadBehavior:{policy:'allow',downloadPath:download}})});
+  console.log('Browser',await browser.version());
+  const admin=await host(false);
+  const template=await invoke('production_excel_template');
+  const {snapshot}=await invoke('production_import_excel',{fileName:'Образец.xlsx',base64:template.base64});
+  snapshot.project.orderNo='924';snapshot.project.name='Основной заказ';
+  snapshot.stages[0].status='done';snapshot.stages[1].status='work';
+  const save=(snapshot,evidence=null)=>invoke('audit_save_snapshot',{userId:admin.id,pin,snapshot,evidence,comment:'Проверка выделенного проекта'});
+  const signed=await save(snapshot,{documentType:'Акт приёмки',documentReference:'№ 01 от 10.12.2026',comment:'Принято по акту',stageUids:[snapshot.stages[0].uid]});
+  snapshot.stages[0].status='new';snapshot.project.name='Второй проект';const other=await save(snapshot);
+  const before=await load(signed.projectId),keep=await load(other.projectId);
+  step='Export selected project and full database';await open();await click('#xdbSingleExport');
+  await fill('#xdbSearch','924');assert.equal(await page.$$eval('#xdbChoice option',a=>a.length),3);
+  await fill('#xdbChoice',String(signed.projectId));
+  await snap('export');const small=await exported('.pcproj');
+  await click('#xdbExportTab');const full=await exported('.pcdb');
+  await click('#xdbClose');
+  console.log('PASS two projects with same order, .pcproj and .pcdb downloaded');
+  const modified=structuredClone(before);modified.stages[0].status='work';modified.stages[1].deadline='2027-03-30';modified.stages[1].comment='Сохранить на сервере';
+  await save(modified);
+  step='Full database blocked, switch to manual review';
+  await open();await receive(full,false);
+  await wait('#xdbChooseFromOld');assert(await page.$eval('#xdbGo',v=>v.disabled));
+  await click('#xdbChooseFromOld');await fill('#xdbChoice',String(signed.projectId));await click('#xdbCompare');
+  await wait('[data-field-id="1:status"]');
+  assert.equal(await page.$$eval('[data-field-id]:checked',all=>all.length),0);
+  await click('[data-field-id="1:status"]');
+  await click('[data-trust]');await click('[data-field-id="2:deadline"]');assert(!await page.$eval('[data-trust]',e=>e.checked));
+  await click('[data-field-id="2:deadline"]');
+  await page.$eval('#xdbFieldList',e=>e.scrollIntoView({block:'center'}));await snap('review');
+  await page.setViewport({width:390,height:844});await sleep(300);
+  await page.$eval('#xdbFieldList',e=>e.scrollIntoView({block:'center'}));await snap('narrow');
+  assert(await page.$eval('#exchangeDbModal .modal-body',e=>e.scrollWidth<=e.clientWidth+3));
+  await page.setViewport({width:1366,height:860});
+  await approve();
+  let current=await load(signed.projectId);
+  assert.equal(current.stages[0].status,'done');assert.equal(current.stages[1].deadline,modified.stages[1].deadline);
+  assert.equal(current.stages[1].comment,modified.stages[1].comment);
+  assert.deepEqual(await load(other.projectId),keep);
+  step='Update only deadline from encrypted single file';
+  await receive(small);await click('[data-field-id="2:deadline"]');await approve();
+  current=await load(signed.projectId);assert.equal(current.stages[1].deadline,before.stages[1].deadline);
+  assert.equal(current.stages[1].comment,modified.stages[1].comment);assert.equal((await invoke('production_list_projects')).length,2);
+  assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:admin.id,adminPin:pin})).invalidEvents,0);
+  console.log('PASS old full database blocked, only the selected status then deadline changed, audit verified');
+  step='New independent PC, then legacy database';
+  const a=await host(true);await open();await receive(small);await wait('[data-trust]');await approve();
+  const list=await invoke('production_list_projects');assert.equal(list.length,1);
+  assert.deepEqual((await load(list[0].projectId)).stages,before.stages);
+  assert.equal((await invoke('audit_list_users')).length,1);
+  await receive(path.join(fixtures,'newer.db'),true,'');await fill('#xdbChoice','1');await click('#xdbCompare');await wait('[data-trust]');await approve();
+  const saved=await invoke('production_list_projects');assert.equal(saved.length,2);
+  const incoming=await load(saved.find(v=>v.orderNo==='167').projectId);
+  assert.equal(incoming.stages.filter(x=>x.status==='done').length,3);
+  assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:a.id,adminPin:pin})).invalidEvents,0);
+  assert.equal((await invoke('audit_list_users')).length,1);
+  assert.deepEqual(errors,[]);
+  console.log('PASS standalone PC, single and old .db import, completed stages and profiles verified');
+  fs.writeFileSync(path.join(proof,'checks.json'),JSON.stringify({engine,version:await browser.version(),oldFullBlocked:true,separateFields:true,otherProjectUnchanged:true,serverToStandalone:true,legacyCompleted:3,errors}));
+}
+run().catch(async e=>{
+  console.error(step,e,errors);
+  if(page&&!page.isClosed()){
+    console.log(await page.evaluate(()=>document.querySelector('#xdbStatus')?.textContent?.slice(0,420)));
+    await snap('failure').catch(()=>{});
+  }
+  process.exitCode=1;
+}).finally(async()=>{
+  if(browser)await browser.close().catch(()=>{});
+  for(const {args,child,exe} of hosts){
+    if(child.exitCode===null)try{execFileSync(exe,[...args,'--stop'],{timeout:22000})}catch{child.kill()}
+  }
+});

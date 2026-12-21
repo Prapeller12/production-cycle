@@ -354,6 +354,7 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         report["singleProject"]["notes"]=json!(notes.len());
         report["singleProject"]["fingerprint"]=json!(source.fingerprint);
         report["singleProject"]["sender"]=json!(source.sender);
+        report["singleProject"]["legacy"]=json!(source.legacy);
     }
     let Some((token,pin,comment,trust,selected))=approval else{return Ok(report)};
     if !trust||Some(token.as_str())!=report["token"].as_str()||writes.is_empty(){return Err("Состав базы изменился или нет изменений. Повторите предпросмотр и подтвердите источник.".into())}

@@ -219,7 +219,14 @@
   <section class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="xdbTitle">
     <div class="modal-head"><h2 id="xdbTitle">Экспорт/импорт базы</h2><span class="spacer"></span><button class="btn icon" data-close="exchangeDbModal" aria-label="Закрыть"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
     <div class="modal-body db-exchange">
-      <div class="preview-tabs"><button type="button" class="preview-tab" id="xdbExportTab">Экспортировать базу</button><button type="button" class="preview-tab" id="xdbImportTab">Импортировать базу</button></div>
+      <div class="preview-tabs"><button type="button" class="preview-tab" id="xdbExportTab">Экспортировать базу</button><button type="button" class="preview-tab" id="xdbImportTab">Импортировать базу</button>
+        <button type="button" class="preview-tab" id="xdbSingleExport" hidden>Экспорт проекта</button>
+        <button type="button" class="preview-tab" id="xdbSingleImport" hidden>Импорт проекта</button>
+      </div>
+      <div id="xdbSinglePane" hidden>
+        <p id="xdbSingleHint"></p>
+        <div id="xdbExportPicker"></div>
+      </div>
       <div id="xdbExportPane">
         <p>В один зашифрованный файл войдут все сохранённые проекты, история изменений, подписанные реквизиты актов и профили сотрудников. Закрытые ключи останутся защищены личными ПИН.</p>
       </div>
@@ -227,7 +234,7 @@
         <label>Файл обмена или прежняя база<input type="file" id="xdbFile" accept=".pcdb,.db,.sqlite,.sqlite3"></label>
       </div>
       <label id="xdbPassLabel">Парольная фраза файла обмена<input id="xdbPass" type="password" autocomplete="off" maxlength="1024"><small id="xdbPassHint">Укажите отдельную фразу от 12 символов. Передайте её получателю другим способом.</small></label>
-      <div id="xdbImportActions" hidden><button type="button" class="btn" id="xdbInspect">Распознать файл</button><div id="xdbMapping"></div><div id="xdbPlanRows"></div></div>
+      <div id="xdbImportActions" hidden><button type="button" class="btn" id="xdbInspect">Распознать файл</button><div id="xdbImportPicker"></div><div id="xdbMapping"></div><div id="xdbPlanRows"></div></div>
       <label><span id="xdbPinLabel">Ваш персональный ПИН</span><input id="xdbPin" type="password" inputmode="numeric" autocomplete="off"></label>
       <label id="xdbCommentLabel" hidden>Комментарий к приёму или решению<input id="xdbComment" type="text" maxlength="1000"></label>
       <div id="xdbGoHome"><button type="button" class="btn primary" id="xdbGo">Скачать базу</button></div>
@@ -318,6 +325,7 @@
 <script defer src="dashboards/integration.js"></script>
 <script defer src="ui/user-administration.js"></script>
 <script defer src="ui/project-catalog.js"></script>
+<script defer src="ui/project-exchange.js"></script>
 <script defer src="ui/db-exchange.js"></script>
 <script defer src="ui/app.js"></script>
 </body>

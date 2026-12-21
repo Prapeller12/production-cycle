@@ -6,7 +6,8 @@
   const labels={applied:'Применено',already_accounted:'Уже учтено',needs_review:'Требуется решение',rejected:'Отклонено'};
   const fields={title:'Название',executor:'Исполнитель',start:'Начало',deadline:'Срок',comment:'Комментарий',addressees:'Адресаты',status:'Статус',parentUid:'Вышестоящий этап',sort:'Порядок','$create':'Новый этап','$delete':'Удаление','$note':'Отдельное примечание',name:'Проект',orderNo:'Заказ',topic:'Тематика'};
   let mode='export', catalog=[], encoded='', plan=null, session=0, busy=false, firstRun=false;
-  let planVersion=0, sourceVersion=0;
+  let planVersion=0, sourceVersion=0, single=false, projectId=0, tabVersion=0;
+  const selectedFields=()=>Array.from($('Mapping').querySelectorAll('[data-field-id]:checked'),e=>e.dataset.fieldId);
   function el(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
   function status(t){$('Status').textContent=t}
   const confirmedDone=()=>Array.from($('Mapping').querySelectorAll('input[data-review-id]:checked'),e=>e.dataset.reviewId);
@@ -14,20 +15,26 @@
     if(mode!=='import'||firstRun)return;
     const trust=$('Mapping').querySelector('[data-trust]');
     const selected=confirmedDone();
+    if(single){
+      const manual=plan?.singleProject?.manual, count=selectedFields().length;
+      $('Go').textContent=manual?'Подписать и применить ('+count+')':'Подписать и добавить проект';
+      $('Go').disabled=!plan?.canApply||!trust?.checked||!$('Pin').value.trim()||!$('Comment').value.trim()||(manual&&!count);
+      return
+    }
     if(plan?.summary && $('Mapping').querySelector('[data-done-result]')){
       $('Mapping').querySelector('[data-done-result]').textContent='Будет перенесено выполненных этапов — '+(plan.summary.importedDone+selected.length)+'.';
     }
     $('Go').disabled=!plan||(!plan.canApply && window.ProductionServer && !selected.length)||!$('Pin').value.trim()||!$('Comment').value.trim()||Boolean(trust&&!trust.checked);
   }
-  function invalidate(){planVersion++;plan=null;$('PlanRows').replaceChildren();$('Go').disabled=mode==='import';if(mode==='import')status('')}
-  function forgetSource(){sourceVersion++;encoded='';$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()}
+  function invalidate(){planVersion++;plan=null;$('PlanRows').replaceChildren();$('Go').disabled=mode==='import'||(single&&!projectId);if(mode==='import')status('')}
+  function forgetSource(){sourceVersion++;encoded='';$('ImportPicker').replaceChildren();if(mode==='import')projectId=0;$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()}
   function positionActions(){
     const editing=mode==='import'&&!firstRun;
     $('Footer').classList.toggle('exchange-update-footer',editing);
     if(editing){$('Footer').insertBefore($('Status'),$('Plan'));$('Footer').insertBefore($('Go'),$('Close'))}
     else{$('GoHome').append($('Go'));$('StatusHome').append($('Status'))}
   }
-  function reset(){session++;busy=false;firstRun=false;catalog=[];encoded='';plan=null;
+  function reset(){session++;tabVersion++;single=false;projectId=0;$('ImportPicker').replaceChildren();$('ExportPicker').replaceChildren();busy=false;firstRun=false;catalog=[];encoded='';plan=null;
     for(const id of ['Pin','Pass','Comment','File']) $(id).value='';
     for(const id of ['Mapping','PlanRows','Reviews','Status']) $(id).replaceChildren();
     $('ReviewPane').open=false;$('ReviewPane').hidden=false;$('ExportTab').disabled=false;$('PinLabel').textContent='Ваш персональный ПИН';
@@ -49,14 +56,38 @@
     reader.onerror=()=>{if(isCurrent())$('PassLabel').hidden=false};
     reader.readAsArrayBuffer(file.slice(0,16));
   }
-  function tab(next){mode=next;showFileProtection();positionActions();$('ExportPane').hidden=next!=='export';$('ImportPane').hidden=next!=='import';$('ImportActions').hidden=next!=='import';$('CommentLabel').hidden=next!=='import'&&!$('ReviewPane').open;
-    $('ExportTab').classList.toggle('active',next==='export');$('ImportTab').classList.toggle('active',next==='import');
+  function tab(next,one=false){
+    const version=++tabVersion;single=one;mode=next;projectId=0;
+    if(!firstRun){$('Pin').value='';$('Comment').value='';$('Pass').value='';$('File').value=''}
+    $('ExportPicker').replaceChildren();
+    $('SinglePane').hidden=!one;
+    $('SingleHint').textContent=next==='export'?'В защищённый файл .pcproj войдёт сохранённая версия одного проекта с этапами и историей. Учётные записи и другие проекты останутся в базе.':
+      'Выберите .pcproj, полную .pcdb или .db старой программы. При совпадении проекта вы сами отметите статусы и даты. Другие проекты и пользователи останутся без изменений.';
+    $('SingleExport').classList.toggle('active',one&&next==='export');
+    $('SingleImport').classList.toggle('active',one&&next==='import');
+    $('File').accept=one?'.pcproj,.pcdb,.db,.sqlite,.sqlite3':'.pcdb,.db,.sqlite,.sqlite3';
+    $('Inspect').textContent=one?'Показать проекты в файле':window.ProductionServer&&!firstRun?'Проверить изменения':'Распознать файл';
+    $('ExportPane').hidden=one||next!=='export';
+    if(one&&next==='export'){
+      invoke('exchange_single_list').then(res=>{
+        if(version!==tabVersion)return;
+        ProjectExchangeView.picker($('ExportPicker'),res.projects,id=>{projectId=id;$('Go').disabled=!id;status('')});
+        if(!res.projects.length)status('Сначала сохраните проект.');
+      }).catch(e=>{if(version===tabVersion)status(String(e?.message||e))});
+    }
+    showFileProtection();positionActions();$('ImportPane').hidden=next!=='import';$('ImportActions').hidden=next!=='import';$('CommentLabel').hidden=next!=='import'&&!$('ReviewPane').open;
+    $('ExportTab').classList.toggle('active',!one&&next==='export');$('ImportTab').classList.toggle('active',!one&&next==='import');
     $('PassHint').textContent=next==='export'?'От 12 символов. Передайте фразу получателю отдельно.':'Введите фразу переданного файла. Для старой открытой базы оставьте поле пустым.';
-    $('Go').textContent=next==='export'?'Скачать базу':'Подписать и применить';forgetSource();status('');}
+    $('Go').textContent=next==='export'?'Скачать базу':'Подписать и применить';forgetSource();status('');
+    if(one&&next==='export'){$('Go').textContent='Скачать проект';$('Go').disabled=true;status('Загрузка списка проектов…')}
+    if(one&&next==='import')updateSignature();
+    $('SinglePane').closest('.modal-body').scrollTop=0;
+  }
   function guarded(fn){return async()=>{if(busy)return;const generation=session;busy=true;try{await fn(()=>generation===session)}catch(e){if(generation===session)status(String(e?.message||e))}finally{if(generation===session)busy=false}}}
   function open(first=false,role=null){
     reset();firstRun=first;
     const server=Boolean(window.ProductionServer);
+    $('SingleExport').hidden=$('SingleImport').hidden=!server||first||role!=='admin';
     $('ImportTab').hidden=server && !first && role!=='admin';
     $('ImportTab').textContent=server && !first?'Обновить проекты из базы':'Импортировать базу';
     if(server && !first)$('ReviewPane').hidden=true;
@@ -150,6 +181,40 @@
     box.append(group);
   }
   $('ExportTab').onclick=()=>{if(!busy)tab('export')};$('ImportTab').onclick=()=>{if(!busy&&!firstRun)tab('import')};
+  $('SingleExport').onclick=()=>{if(!busy&&!firstRun)tab('export',true)};
+  $('SingleImport').onclick=()=>{if(!busy&&!firstRun)tab('import',true)};
+  function fieldChanged(){
+    const check=$('Mapping').querySelector('[data-trust]');if(check)check.checked=false;
+    updateSignature();
+  }
+  async function compareProject(live){
+    if(!projectId)throw Error('Сначала выберите проект из файла.');
+    invalidate();$('Mapping').replaceChildren();
+    const v=planVersion;
+    status('Сопоставление проекта и этапов…');
+    const result=await invoke('exchange_single_preview',{...args(),projectId});
+    if(!live()||v!==planVersion)return;
+    const box=$('Mapping');plan=result;
+    ProjectExchangeView.review(box,result,fieldChanged);
+    if(result.canApply){
+      checkbox(result.singleProject.manual?'Подтверждаю источник и каждое отмеченное изменение.':'Подтверждаю источник и создание одного проекта.','trust',box).onchange=updateSignature;
+    }
+    updateSignature();
+    status(!result.canApply?'Нет доступных изменений для записи.':result.singleProject.manual?'Отметьте поля, проверьте выбор и подтвердите его.':'Для добавления проверьте проект и подпишите перенос.');
+    box.scrollIntoView({block:'nearest'});
+  }
+  async function showCatalog(current){
+    status('Чтение проектов из файла…');
+    const result=await invoke('exchange_single_catalog',args());
+    if(!current())return;
+    ProjectExchangeView.picker($('ImportPicker'),result.projects,id=>{
+      projectId=id;invalidate();$('Mapping').replaceChildren();$('Pin').value='';$('Comment').value='';
+      status(id?'Нажмите «Сравнить проект».':'Выберите один проект из списка.');
+      updateSignature();
+    },guarded(compareProject));
+    if(!result.projects.length){status('В файле нет действующих проектов.');return}
+    if(result.projects.length===1)await compareProject(current);
+  }
   $('File').onchange=()=>{$('Pass').value='';forgetSource();showFileProtection()};
   $('Pass').oninput=forgetSource;
   $('Comment').oninput=updateSignature;$('Pin').oninput=updateSignature;
@@ -161,6 +226,7 @@
     });
     if(!current()||$('File').files[0]!==f)return;
     encoded=url.slice(url.indexOf(',')+1);
+    if(single){await showCatalog(current);return}
     if(firstRun){const res=await invoke('exchange_bootstrap_preview',args());if(current())bootPreview(res);return}
     if(window.ProductionServer){
       const result=await invoke('exchange_sync_preview',{...args(),compareIfStale:true});
@@ -180,7 +246,16 @@
           item.append(open);info.append(item);
         }
         if(s.skippedDone)info.append(el('p','Для обновления выберите более свежую базу или проверьте указанные этапы в реестре и подтвердите выполнение по документам.'));
-        box.append(info);status('Файл не новее рабочей базы. Сверка завершена. Запись отключена.');
+        const choose=el('button','Выбрать один проект из этого файла','btn');
+        choose.type='button';choose.id='xdbChooseFromOld';
+        choose.onclick=guarded(async live=>{
+          const file=$('File').files[0],phrase=$('Pass').value,data=encoded;
+          if(!file||!data)return;
+          const files=new DataTransfer();files.items.add(file);
+          tab('import',true);$('File').files=files.files;$('Pass').value=phrase;encoded=data;showFileProtection();
+          const version=sourceVersion;await showCatalog(()=>live()&&version===sourceVersion);
+        });
+        box.prepend(choose);box.append(info);status('Файл не новее рабочей базы. Сверка завершена. Запись отключена.');
         $('Go').disabled=true;return;
       }
       box.append(el('p','Последние изменения в файле — '+localTime(result.sourceTime)+'. В системе — '+localTime(result.targetTime)+'.'),
@@ -236,6 +311,13 @@
     $('PlanRows').scrollIntoView({block:'nearest'});
   });
   $('Go').onclick=guarded(async live=>{
+    if(mode==='export'&&single){
+      if(!projectId)throw Error('Выберите сохранённый проект.');
+      status('Подготовка зашифрованного проекта…');
+      const path=await invoke('exchange_single_export',{projectId,pin:$('Pin').value,passphrase:$('Pass').value});
+      if(live()){$('Pin').value='';$('Pass').value='';status('Файл проекта передан браузеру для скачивания. '+path)}
+      return;
+    }
     if(mode==='export'){const path=await invoke('exchange_export',{pin:$('Pin').value,passphrase:$('Pass').value});if(live()){status((window.ProductionServer?'Файл передан браузеру для скачивания:\n':'Зашифрованный файл сохранён:\n')+path);$('Pin').value='';$('Pass').value=''}return}
     if(!plan)throw Error('Сначала проверьте изменения.');
     if(firstRun){
@@ -243,6 +325,27 @@
       if(live()){status('База перенесена. Открывается вход под прежними профилями.');await invoke(window.ProductionServer?'network_logout':'local_logout');location.reload()}return
     }
     if($('Go').disabled)throw Error('Для подписания введите личный ПИН и комментарий и подтвердите источник, если требуется.');
+    if(single){
+      const manual=plan.singleProject.manual,name=plan.singleProject.name;
+      const payload={...args(),projectId,token:plan.token,selectedFields:selectedFields(),trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value};
+      $('Go').disabled=true;status('Создание резервной копии и запись изменений…');
+      let result;
+      try{result=await invoke('exchange_single_commit',payload)}
+      catch(error){
+        if(live()){$('Pin').value='';if(/повторите проверку|состав базы|удалён|изменился/i.test(String(error))){invalidate();$('Mapping').replaceChildren()}updateSignature()}
+        throw error
+      }
+      document.dispatchEvent(new CustomEvent('production-db-imported',{detail:result}));
+      if(live()){
+        forgetSource();$('File').value='';$('Pass').value='';$('Pin').value='';$('Comment').value='';showFileProtection();
+        const receipt=el('section',undefined);receipt.className='completion-transfer';receipt.id='xdbProjectReceipt';
+        receipt.append(el('strong',(manual?'Обновлён проект «':'Создан проект «')+name+'»'),
+            el('p',(manual?'Выбрано изменений — '+result.appliedFields+'. ':'')+'Этапов добавлено — '+result.summary.addedStages+', обновлено — '+result.summary.updatedStages+'.'),
+            el('p','Другие проекты и профили пользователей не менялись.'));
+        $('Mapping').append(receipt);status('Перенос одного проекта завершён.');
+      }
+      return
+    }
     if(window.ProductionServer){
       let result;
       try{result=await invoke('exchange_sync_commit',{...args(),confirmedDone:confirmedDone(),token:plan.token,trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value})}
