@@ -309,7 +309,8 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         if request.method()!=&Method::Post || !same_origin(&request,config){error(request,403,"Запрос отклонён.");return;}
         let logout=path=="/api/logout";
         let exchange=path=="/api/exchange";
-        let download=path=="/api/download";
+        let single=path=="/api/download/project";
+        let download=path=="/api/download" || single;
         if !logout && ((!exchange && !download && path!="/api/invoke") || header(&request,"X-Production-Request").as_deref()!=Some("1") || !header(&request,"Content-Type").unwrap_or_default().starts_with("application/json")) {error(request,403,"Некорректный запрос приложения.");return;}
         // Browsers share cookies across ports. Central and offline workspaces can
         // be open side by side on the same hostname and must keep distinct sessions.
@@ -337,7 +338,7 @@ fn handle(mut request:Request,root:&Path,config:&Config,host:&Mutex<Host>,runtim
         let pin_scope=app.limits.enter(peer);
         if download {
             let parsed=serde_json::from_slice::<Value>(&bytes);
-            let result=parsed.map_err(|_|"Неверный запрос скачивания.".to_string()).and_then(|args|app.download(&args,&token));
+            let result=parsed.map_err(|_|"Неверный запрос скачивания.".to_string()).and_then(|args|app.download(&args,&token,single));
             match result {
                 Ok((file,name,directory))=>{
                     drop(state);

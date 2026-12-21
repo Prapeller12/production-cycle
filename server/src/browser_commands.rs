@@ -56,16 +56,15 @@ impl App {
             _=>Err("Неизвестная операция обмена.".into())
         }
     }
-    pub(super) fn download(&mut self, args:&Value, token:&str)->Result<(std::fs::File,String,tempfile::TempDir),String>{
+    pub(super) fn download(&mut self, args:&Value, token:&str, single:bool)->Result<(std::fs::File,String,tempfile::TempDir),String>{
         let actor=self.signed_user(token)?;
         if actor.role!="admin" {
             return Err("Полную базу может скачать только администратор.".into());
         }
         let actor_id=actor.id;
-        let project:Option<i64>=match args.get("scope").and_then(Value::as_str){
-            Some("project")=>Some(arg(args,"projectId")?),
-            Some("database")|None if args.get("projectId").is_none() && (args.get("scope").is_none()||args["scope"]=="database")=>None,
-            _=>return Err("Укажите состав выгрузки.".into())
+        let project:Option<i64>=if single{Some(arg(args,"projectId")?)}else{
+            if args.get("projectId").is_some(){return Err("Используйте выгрузку отдельного проекта.".into())}
+            None
         };
         let directory=tempfile::tempdir_in(&self.data).map_err(|e|e.to_string())?;
         let paths=crate::infrastructure::portable::Paths{exports:directory.path().to_owned()};

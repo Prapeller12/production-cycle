@@ -24,7 +24,13 @@ jobs:
         shell: bash
         run: |
           cargo test --release --locked --manifest-path server/Cargo.toml project_sync
-          cp "$(find server/target/release/deps -maxdepth 1 -type f -name 'production_cycle_server-*' -executable -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)" /tmp/check-project
+          cargo test --release --locked --manifest-path server/Cargo.toml --no-run --message-format=json > /tmp/cargo-project.json
+          python - <<'PY'
+          import json,shutil
+          bins=[m['executable'] for line in open('/tmp/cargo-project.json') if (m:=json.loads(line)).get('executable') and m.get('profile',{}).get('test') and m.get('target',{}).get('name')=='production-cycle-server']
+          assert len(bins)==1,bins
+          shutil.copyfile(bins[0],'/tmp/check-project')
+          PY
           sha256sum /tmp/check-project
       - uses: actions/upload-artifact@v4
         with:
