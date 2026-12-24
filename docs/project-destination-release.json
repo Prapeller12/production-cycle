@@ -1,0 +1,166 @@
+{
+  "commit": "e1aaaa7c76406ec4c6a925f4f90b0dd23e1a8d21",
+  "run": "51516801290",
+  "overlayBaselines": [
+    {
+      "date": "2026-12-19",
+      "sha256": "f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84",
+      "filesMatched": 89
+    },
+    {
+      "date": "2026-12-21",
+      "sha256": "55c1eed7da4b088a1b68651db057b56de65c91137fa9c6161263e4f0b5d5c661",
+      "filesMatched": 89
+    }
+  ],
+  "serverUpdate": {
+    "file": "ProductionCycle_Match_Server_Update_2026-12-24_x64.zip",
+    "sha256": "0aa65b1c4e749d883914941c56a2dfa37199fb1d4e606f948b1859e12d0df94a",
+    "size": 5676297,
+    "exe": {
+      "size": 12115456,
+      "sha256": "018be1457fa45a92246dedb6b573ee6c20ac97ee1b328e3923de8aa6f2f1a378",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "production-cycle-server.exe",
+      "frontend/browser.html",
+      "frontend/browser-app.js",
+      "frontend/index.html",
+      "frontend/services/backend.js",
+      "frontend/styles/user-administration.css",
+      "frontend/ui/app.js",
+      "frontend/styles/app.css",
+      "frontend/ui/db-exchange.js",
+      "frontend/styles/report-print.css",
+      "frontend/services/browser-transport.js",
+      "frontend/ui/project-exchange.js"
+    ],
+    "previousServerSHA256": "55c1eed7da4b088a1b68651db057b56de65c91137fa9c6161263e4f0b5d5c661",
+    "fullServerSHA256": "d8722938557363dd03d37046340fef4e2699d7e076bfd05be2c7cb1239fe4733",
+    "changed": [
+      "BUILD.txt",
+      "frontend/browser-app.js",
+      "frontend/browser.html",
+      "frontend/styles/app.css",
+      "frontend/ui/app.js",
+      "frontend/ui/db-exchange.js",
+      "frontend/ui/project-exchange.js",
+      "production-cycle-server.exe"
+    ],
+    "matchedAfterUpdate": 89
+  },
+  "standalone": {
+    "file": "ProductionCycle_Match_Autonomous_2026-12-24_x64.zip",
+    "sha256": "1bcf830774137f1c7f8f0f6a729b41366175e8f453414878d57dd514faeda81f",
+    "size": 6034478,
+    "exe": {
+      "size": 13583872,
+      "sha256": "79528ea4a604e7a86d1187387b11abc6fac444a99e26b66ebf599e4492f262b2",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "ProductionCycle.exe",
+      "Stop.cmd",
+      "КАК ЗАПУСТИТЬ.txt"
+    ]
+  },
+  "sourceTree": "2d23f80fab67859ac0a94c733b60987f20334c2c",
+  "sourceBase": "dec4a451d70a70efbe33c703458f19e24a8bb7a7",
+  "originalRegression": "https://github.com/Prapeller12/production-cycle/actions/runs/51513754039",
+  "workflow": "https://github.com/Prapeller12/production-cycle/actions/runs/51516801290",
+  "qaWorkflow": "https://github.com/Prapeller12/production-cycle/actions/runs/51516801290",
+  "tests": {
+    "windowsServer2022": {
+      "javascriptPassed": 80,
+      "rust": [
+        {
+          "passed": 78,
+          "failed": 0,
+          "ignored": 8
+        },
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "linux": [
+      {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 3
+      }
+    ],
+    "clientWindowsTested": false
+  },
+  "browserChecks": [
+    {
+      "engine": "edge",
+      "version": "Edg/159.0.4402.55",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "errors": [],
+      "job": 159212461825,
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "chrome",
+      "version": "Chrome/159.0.8154.59",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "errors": [],
+      "job": 159212461849,
+      "runner": "windows-2025"
+    },
+    {
+      "engine": "yandex",
+      "version": "YaBrowser/26.10.0.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "errors": [],
+      "job": 159212461812,
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "firefox",
+      "version": "firefox/162.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "errors": [],
+      "job": 159212461881,
+      "runner": "windows-2022"
+    }
+  ]
+}
