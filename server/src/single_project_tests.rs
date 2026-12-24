@@ -122,3 +122,51 @@ fn private_project_rehearsal(){
     assert!(run(&target,&a,data,String::new(),None).unwrap_err().contains("строго более новая"));
     println!("PASS exact stages={} done={} whole blocked before/after, status and deadline independent, protected other project, log verified",saved.stages.len(),done_count(&saved));
 }
+
+// Independent projects, identical order and title, no shared signatures.
+// Never deliver the generated fixture to a production installation.
+fn ambiguous_fixture()->String {
+    let src=ProductionDb::memory().unwrap();
+    let admin=actor(&src,None);
+    let mut input=super::tests::fixture();
+    let sample=input.stages.remove(0);
+    for i in 1..=24 {
+        let mut row=sample.clone();
+        row.seq=i;row.sort=i;row.uid=format!("demo-{i}");row.title=format!("Проверка {i}");
+        if i<=21{row.status=StageStatus::Done;}
+        input.stages.push(row);
+    }
+    input.next_seq=25;
+    let evidence=crate::audit::CompletionEvidenceInput{document_type:"Акт приёмки".into(),
+        document_reference:"№ DEMO-21".into(),comment:"Учебный пример".into(),
+        stage_uids:input.stages[..21].iter().map(|s|s.uid.clone()).collect()};
+    src.save_signed_snapshot(&input,admin.id,PIN,"Проверка одинаковых заказов",Some(evidence)).unwrap();
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("test.db");
+    let mut out=Connection::open(&path).unwrap();
+    crate::vault::copy(&src.conn.lock().unwrap(),&mut out).unwrap();
+    drop(out);
+    STANDARD.encode(std::fs::read(path).unwrap())
+}
+fn two_targets(target:&ProductionDb,a:&audit::AuditUserSummary,from:&ProductionSnapshot){
+    let mut local=clean(from.clone());
+    for row in &mut local.stages{row.status=StageStatus::Work}
+    local.stages[0].deadline="2030-01-01".into();
+    for site in ["Площадка А","Площадка Б"]{
+        local.project.enterprise=site.into();
+        target.save_signed_snapshot(&local,a.id,PIN,"Независимая карточка",None).unwrap();
+    }
+}
+
+#[test]
+fn reproduce_ambiguous_document_before_review(){
+    let data=ambiguous_fixture();
+    let src=single::read(&STANDARD.decode(&data).unwrap(),"",true).unwrap();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    two_targets(&db,&a,&snapshot(&src.c,1).unwrap());
+    let error=one(&db,&a,data,String::new(),1,None).unwrap_err();
+    println!("REPRODUCED {error}");
+    assert!(error.contains("неоднозначное совпадение проектов. Выполненных в файле: 21"));
+    assert_eq!(db.list_projects().unwrap().len(),2);
+}
