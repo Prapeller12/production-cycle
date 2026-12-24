@@ -1,12 +1,12 @@
 'use strict';
-// Render only data returned by the host. The user selects a source record, never
-// an arbitrary target, and the client cannot supply replacement field values.
+// Render only data returned by the host. Only the server can offer eligible destinations or
+// supply field values. A choice triggers a new preview before any signature.
 window.ProjectExchangeView=(()=>{
   const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
   const time=v=>v?new Date(v).toLocaleString('ru-RU'):'—';
   const date=v=>v?v.split('-').reverse().join('.'):'—';
   const statuses={new:'Не начато',work:'В работе',done:'Выполнено',hold:'Приостановлено'};
-  function picker(root,list,onchange,compare){
+  function picker(root,list,onchange,compare,initialId=0){
     root.replaceChildren();
     if(!list.length){root.append(el('p','Нет сохранённых проектов для выбора.'));return}
     const search=el('input'),select=el('select'),label=el('label','Поиск проекта'),choice=el('label','Проект'),info=el('p',undefined,'project-file-summary');
@@ -31,8 +31,31 @@ window.ProjectExchangeView=(()=>{
       select.disabled=found.length===0;changed();
     }
     search.oninput=filter;select.onchange=changed;filter();
+    if(initialId && list.some(item=>item.id===initialId)){
+      select.value=String(initialId);changed();
+    }
   }
-  function review(root,result,changed){
+  function destinations(root,result,choose){
+    const p=result.singleProject, list=el('section',undefined,'project-targets');
+    list.id='xdbTargets';
+    list.append(el('h3','Выберите рабочую карточку'),
+      el('p','Сверьте предприятие, даты и этапы. Кнопка «Сравнить» только покажет различия.'),
+      el('div','В файле · № '+p.order+' · '+p.name+' · '+p.sourceEnterprise+
+        ' · Срок '+date(p.sourceDeadline)+' · Выполнено '+result.summary.sourceDone+' из '+p.stages,'project-file-summary'));
+    if(p.removedMatches)list.append(el('p','Удалённые карточки исключены из выбора. Их количество — '+p.removedMatches+'.'));
+    const rows=el('div',undefined,'project-target-list');
+    for(const target of p.candidates){
+      const row=el('article',undefined,'project-target'), meta=el('div'), button=el('button','Сравнить с ID '+target.id,'btn');
+      button.type='button';button.dataset.targetId=String(target.id);button.onclick=choose(target.id);
+      meta.append(el('strong','ID '+target.id+' · № '+target.order+' · '+target.name+' · '+target.enterprise),
+        el('p','Начало '+date(target.start)+' · Срок '+date(target.deadline)+' · Изменено '+time(target.updated)),
+        el('p','Выполнено '+target.done+' из '+target.stages+' · Сопоставлено этапов '+target.matched+' из '+p.stages));
+      if(target.historySeparate)meta.append(el('p','Журнал связан с другой карточкой. Доступна только сверка полей.','project-caution'));
+      row.append(meta,button);rows.append(row);
+    }
+    list.append(rows);root.append(list);
+  }
+  function review(root,result,changed,choose){
     const p=result.singleProject;
     const head=el('section',undefined,'project-compare-head');
     head.append(el('strong','№ '+p.order+' · '+p.name),
@@ -41,7 +64,13 @@ window.ProjectExchangeView=(()=>{
       head.append(el('p','Будет создан один новый проект. Проверьте название и номер заказа.'));
       if(p.notes)head.append(el('p','Подписанных примечаний — '+p.notes));
     }else{
-      head.append(el('p','В системе № '+p.targetOrder+' · '+p.targetName+' · ID '+p.target+' · '+time(result.targetTime)));
+      head.append(el('p','В системе · ID '+p.target+' · № '+p.targetOrder+' · '+p.targetName+' · '+p.enterprise+' · '+time(result.targetTime)),
+        el('p','Сейчас выполнено '+p.targetDone+' из '+p.targetStages+'. Из завершённых в файле уже совпало '+result.summary.alreadyDone+
+          ', можно перенести '+p.availableDone+', не сопоставлено '+result.summary.skippedDone+'.'));
+      if(p.chosenTarget){
+        const back=el('button','Выбрать другую карточку','btn small');back.type='button';
+        back.id='xdbChangeTarget';back.onclick=choose(null);head.append(back);
+      }
     }
     const details=el('details');
     details.append(el('summary','Проверка источника'),el('p',p.sender),el('small',(p.legacy?'SHA-256 файла · ':'SHA-256 открытого ключа · ')+p.fingerprint));
@@ -52,7 +81,9 @@ window.ProjectExchangeView=(()=>{
       for(const s of p.changes.stages)list.append(el('p','№ '+s.seq+' · '+s.title+' · '+statuses[s.status]+' · '+date(s.start)+' – '+date(s.deadline)));
       root.append(list);return;
     }
-    if(p.fields.some(f=>f.field==='status'&&f.after==='done')){
+    if(p.historySeparate){
+      head.append(el('p','Исходная история связана с другой карточкой. Она останется там. Выбранные поля будут записаны как новое исправление с вашей подписью и ссылкой на файл.','project-caution'));
+    }else if(p.fields.some(f=>f.field==='status'&&f.after==='done')){
       head.append(el('p','При переносе статуса «Выполнено» сохраняется подписанная история этого проекта.'));
     }
     if(p.blocked.length){
@@ -76,7 +107,12 @@ window.ProjectExchangeView=(()=>{
         item.hidden=!(type.value==='all'||type.value===field||(type.value==='dates'&&['start','deadline'].includes(field))||(type.value==='picked'&&input.checked));
         if(!item.hidden)shown++;
       }
-      counter.textContent='Выбрано '+selected+' из '+rows.length+' · Видно '+shown;
+      let done=p.targetDone;
+      for(const {input,field} of rows)if(input.checked && ['status','add'].includes(field.field)){
+        if(field.after==='done')done++;
+        if(field.before==='done')done--;
+      }
+      counter.textContent='Выбрано '+selected+' из '+rows.length+' · Видно '+shown+' · Будет выполнено '+done;
     }
     for(const field of p.fields){
       const item=el('label',undefined,'checkline project-field-row'),input=el('input');
@@ -94,5 +130,5 @@ window.ProjectExchangeView=(()=>{
     }
     type.onchange=render;render();root.append(hint,bar,grid);
   }
-  return Object.freeze({picker,review});
+  return Object.freeze({picker,destinations,review});
 })();

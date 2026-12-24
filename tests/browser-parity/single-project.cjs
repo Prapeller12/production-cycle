@@ -107,6 +107,48 @@ async function run(){
   assert.equal(current.stages[1].comment,modified.stages[1].comment);assert.equal((await invoke('production_list_projects')).length,2);
   assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:admin.id,adminPin:pin})).invalidEvents,0);
   console.log('PASS old full database blocked, only the selected status then deadline changed, audit verified');
+  step='Select between identical destinations and verify all 21 accepted completions';
+  const demo=(site,count)=>({
+    project:{name:'Учебный проект',orderNo:'501',initiator:'Отдел',executor:'Группа',enterprise:site,start:'2026-01-01',deadline:'2026-12-31'},
+    stages:Array.from({length:count},(_,i)=>({uid:'test-'+(i+1),seq:i+1,sort:i+1,parentUid:null,title:'Проверка '+(i+1),
+      executor:'Группа',addressees:'Служба',start:'2026-01-01',deadline:i===0?'2027-01-08':'2026-12-14',status:'work',comment:'Локальная запись'})),nextSeq:count+1});
+  const peer=(await save(demo('Площадка А',8))).projectId;
+  const actual=(await save(demo('Площадка Б',24))).projectId;
+  const peerOriginal=await load(peer),actualOriginal=await load(actual);
+  const duplicate=path.join(fixtures,'same-name.db');
+  await receive(duplicate,false,'');await wait('[data-resolve-project="1"]');
+  assert(await page.$eval('#xdbGo',n=>n.disabled));
+  await click('[data-resolve-project="1"]');await wait('#xdbTargets');
+  assert.equal(await page.$$eval('[data-target-id]',rows=>rows.length),2);
+  assert(await page.$eval('#xdbGo',n=>n.disabled && n.hidden));
+  assert(await page.$eval('#xdbTargets',n=>n.textContent.includes('21 из 24')));
+  await page.$eval('#xdbTargets',n=>n.scrollIntoView({block:'center'}));await snap('destinations');
+  await page.setViewport({width:390,height:844});await sleep(250);
+  await page.$eval('#xdbTargets',n=>n.scrollIntoView({block:'center'}));await snap('narrow-targets');
+  assert(await page.$eval('#exchangeDbModal .modal-body',n=>n.scrollWidth<=n.clientWidth+2));
+  await page.setViewport({width:1366,height:860});
+  const choose=id=>click('[data-target-id="'+id+'"]');
+  await choose(peer);await click('[data-field-id="1:status"]');await click('[data-trust]');await fill('#xdbPin',pin);await fill('#xdbComment','Проверка смены карточки');
+  await click('#xdbChangeTarget');await choose(actual);
+  await wait('[data-field-id="21:status"]');
+  assert(await page.evaluate(()=>!document.querySelector('[data-field-id]:checked')&&!document.querySelector('[data-trust]').checked&&!document.querySelector('#xdbPin').value&&!document.querySelector('#xdbComment').value));
+  assert.deepEqual(await load(peer),peerOriginal);assert.deepEqual(await load(actual),actualOriginal);
+  await fill('#xdbFieldFilter','status');
+  for(let i=1;i<=21;i++)await click('[data-field-id="'+i+':status"]');
+  assert(await page.$eval('#xdbFieldCount',n=>n.textContent.includes('Будет выполнено 21')));
+  await page.$eval('.project-compare-head',n=>n.scrollIntoView({block:'start'}));await snap('selected');
+  await approve();assert(await page.$eval('#xdbProjectReceipt',n=>n.textContent.includes('21 из 24')));
+  await snap('receipt');
+  assert.deepEqual(await load(peer),peerOriginal);assert.deepEqual(await load(other.projectId),keep);
+  const final=await load(actual);
+  const expected=actualOriginal.stages.map((r,i)=>({...r,status:i<21?'done':r.status}));
+  assert.deepEqual(final.stages,expected);
+  assert.equal((await invoke('production_list_projects')).length,4);
+  assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:admin.id,adminPin:pin})).invalidEvents,0);
+  await click('#xdbOpenSaved');
+  await page.waitForFunction(()=>document.querySelector('#sumDone').textContent.trim()==='21' && document.querySelector('#completionFilter').value==='all');
+  assert.equal(await page.$eval('#projectAddressees',n=>n.value),'Площадка Б');
+  console.log('PASS same name and order, target switch cleared approval, 21 saved, only selected statuses and correct register');
   step='New independent PC, then legacy database';
   const a=await host(true);await open();await receive(small);await wait('[data-trust]');await approve();
   const list=await invoke('production_list_projects');assert.equal(list.length,1);
@@ -118,9 +160,20 @@ async function run(){
   assert.equal(incoming.stages.filter(x=>x.status==='done').length,3);
   assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:a.id,adminPin:pin})).invalidEvents,0);
   assert.equal((await invoke('audit_list_users')).length,1);
+  step='Encrypted full source file, one project review on autonomous PC';
+  const createTwin=async site=>{
+    const card=structuredClone(keep);card.databaseId=null;card.baseRevision=null;card.project.enterprise=site;card.stages[0].status='work';
+    return (await invoke('audit_save_snapshot',{snapshot:card,userId:a.id,pin,comment:'Контрольная запись',evidence:null})).projectId;
+  };
+  const twin1=await createTwin('Участок А'),twin2=await createTwin('Участок Б'),protectedTwin=await load(twin1);
+  await receive(full);await fill('#xdbChoice',String(other.projectId));await click('#xdbCompare');await wait('#xdbTargets');
+  await choose(twin2);await click('[data-field-id="1:status"]');await approve();
+  assert.deepEqual(await load(twin1),protectedTwin);
+  assert.equal((await load(twin2)).stages[0].status,keep.stages[0].status);
+  assert.equal((await invoke('audit_verify_log',{projectId:null,adminUserId:a.id,adminPin:pin})).invalidEvents,0);
   assert.deepEqual(errors,[]);
   console.log('PASS standalone PC, single and old .db import, completed stages and profiles verified');
-  fs.writeFileSync(path.join(proof,'checks.json'),JSON.stringify({engine,version:await browser.version(),oldFullBlocked:true,separateFields:true,otherProjectUnchanged:true,serverToStandalone:true,legacyCompleted:3,errors}));
+  fs.writeFileSync(path.join(proof,'checks.json'),JSON.stringify({engine,version:await browser.version(),oldFullBlocked:true,separateFields:true,otherProjectUnchanged:true,serverToStandalone:true,legacyCompleted:3,duplicateCompleted:21,selectedCardOpened:true,switchClearsApproval:true,encryptedDuplicate:true,errors}));
 }
 run().catch(async e=>{
   console.error(step,e,errors);

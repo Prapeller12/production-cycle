@@ -215,3 +215,25 @@ html,body{font-family:"Segoe UI",Arial,sans-serif;font-size:15px}
   #xdbFooter.exchange-update-footer #xdbStatus{font-size:12px}
   #xdbFooter.exchange-update-footer .btn{padding:8px;font-size:12px;white-space:normal}
 }
+
+/* Individual project reconciliation */
+.project-targets{line-height:1.45;font-size:14px;overflow-wrap:anywhere;margin-top:14px;color:#293946}
+.project-targets h3{font-size:18px;margin:0 0 6px}
+.project-targets p{margin:4px 0}
+.project-target-list{display:grid;gap:9px;max-height:43vh;overflow:auto;overscroll-behavior:contain;margin-top:10px}
+.project-target{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 14px;background:#fff;border:1px solid #cdd9df;border-radius:10px}
+.project-target:hover,.project-target:focus-within{border-color:#157663;background:#f6fbfa}
+.project-target p{font-size:13px;color:#435669}
+.project-target .btn,.project-compare-head .btn,#xdbProjectReceipt .btn,.db-exchange .btn.project-select-one{font:inherit;font-weight:600;color:#075749;background:#f0f9f6;border:1px solid #7aafa3;white-space:normal}
+.project-target .btn:hover,.project-compare-head .btn:hover,#xdbProjectReceipt .btn:hover,.db-exchange .btn.project-select-one:hover{background:#dcefe9}
+.project-target p.project-caution,.project-compare-head p.project-caution{color:#883913;font-weight:600}
+.project-targets .project-file-summary{font-weight:600}
+.db-exchange #xdbMapping{scroll-margin-block:14px;min-width:0}
+.db-exchange #xdbMapping .project-select-one{max-width:100%;overflow-wrap:anywhere}
+.db-exchange #xdbProjectReceipt strong{display:block}
+@media(max-width:670px){
+ .project-target{grid-template-columns:minmax(0,1fr);gap:5px;padding:10px}
+ .project-target-list{max-height:49vh}
+ .project-targets h3{font-size:16px}
+ .project-targets,.project-compare-head,.project-field-tools{font-size:13px}
+}

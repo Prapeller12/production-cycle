@@ -275,3 +275,38 @@ fn private_duplicate_rehearsal(){
     assert_eq!(db.list_projects().unwrap().len(),2);
     println!("PASS duplicate destination stages={} done={} peer unchanged, dates and log verified",from.stages.len(),keys.len());
 }
+#[test]
+#[ignore="standalone synthetic browser fixture"]
+fn generate_browser_transfer_fixture_duplicate(){
+    let dir=std::path::PathBuf::from(std::env::var("CYCLE_QA_FIXTURES").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("same-name.db"),STANDARD.decode(ambiguous_fixture()).unwrap()).unwrap();
+}
+#[test]
+fn a_deleted_history_owner_keeps_its_signatures_during_independent_correction(){
+    let data=ambiguous_fixture();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    let submit=|id,decision|one(&db,&a,data.clone(),String::new(),1,id,decision);
+    let incoming=submit(None,None).unwrap();
+    submit(None,accept(&incoming,&[])).unwrap();
+    let original=db.load_snapshot_by_id(1).unwrap().unwrap();
+    let mut new=clean(original.clone());
+    for row in &mut new.stages{row.status=StageStatus::Work}
+    db.save_signed_snapshot(&new,a.id,PIN,"Независимая запись",None).unwrap();
+    db.delete_project_signed(1,&original.base_revision.unwrap(),a.id,PIN).unwrap();
+    let owners=||{
+        let c=db.conn.lock().unwrap();
+        c.query_row("SELECT count(*),min(project_id),max(project_id) FROM exchange_history",[],
+            |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap()
+    };
+    let previous=owners();assert!(previous.0>0);assert_eq!((previous.1,previous.2),(1,1));
+    assert_eq!(submit(None,None).unwrap()["singleProject"]["needsTarget"],true);
+    let plan=submit(Some(2),None).unwrap();
+    assert_eq!(plan["singleProject"]["historySeparate"],true);
+    submit(Some(2),accept(&plan,&["1:status"])).unwrap();
+    assert_eq!(owners(),previous);
+    assert_eq!(db.list_projects().unwrap().len(),1);
+    assert_eq!(done_count(&db.load_snapshot_by_id(2).unwrap().unwrap()),1);
+    assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
+}

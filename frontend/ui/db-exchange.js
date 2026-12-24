@@ -11,7 +11,14 @@
   function el(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
   function status(t){$('Status').textContent=t}
   const confirmedDone=()=>Array.from($('Mapping').querySelectorAll('input[data-review-id]:checked'),e=>e.dataset.reviewId);
+  function signingVisibility(){
+    const hide=single&&mode==='import'&&!plan?.canApply;
+    $('Pin').closest('label').hidden=hide;
+    $('CommentLabel').hidden=hide||firstRun||(mode!=='import'&&!$('ReviewPane').open);
+    $('Go').hidden=hide;
+  }
   function updateSignature(){
+    signingVisibility();
     if(mode!=='import'||firstRun)return;
     const trust=$('Mapping').querySelector('[data-trust]');
     const selected=confirmedDone();
@@ -26,8 +33,8 @@
     }
     $('Go').disabled=!plan||(!plan.canApply && window.ProductionServer && !selected.length)||!$('Pin').value.trim()||!$('Comment').value.trim()||Boolean(trust&&!trust.checked);
   }
-  function invalidate(){planVersion++;plan=null;$('PlanRows').replaceChildren();$('Go').disabled=mode==='import'||(single&&!projectId);if(mode==='import')status('')}
-  function forgetSource(){sourceVersion++;encoded='';$('ImportPicker').replaceChildren();if(mode==='import')projectId=0;$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()}
+  function invalidate(){planVersion++;plan=null;signingVisibility();$('PlanRows').replaceChildren();$('Go').disabled=mode==='import'||(single&&!projectId);if(mode==='import')status('')}
+  function forgetSource(){sourceVersion++;if(mode==='import'&&!firstRun){$('Pin').value='';$('Comment').value=''}encoded='';$('ImportPicker').replaceChildren();if(mode==='import')projectId=0;$('Mapping').replaceChildren();$('Plan').hidden=true;invalidate()}
   function positionActions(){
     const editing=mode==='import'&&!firstRun;
     $('Footer').classList.toggle('exchange-update-footer',editing);
@@ -187,23 +194,32 @@
     const check=$('Mapping').querySelector('[data-trust]');if(check)check.checked=false;
     updateSignature();
   }
-  async function compareProject(live){
+  async function compareProject(live,targetProjectId=null){
     if(!projectId)throw Error('Сначала выберите проект из файла.');
-    invalidate();$('Mapping').replaceChildren();
+    invalidate();$('Mapping').replaceChildren();$('Pin').value='';$('Comment').value='';
     const v=planVersion;
     status('Сопоставление проекта и этапов…');
-    const result=await invoke('exchange_single_preview',{...args(),projectId});
+    const result=await invoke('exchange_single_preview',{...args(),projectId,targetProjectId});
     if(!live()||v!==planVersion)return;
-    const box=$('Mapping');plan=result;
-    ProjectExchangeView.review(box,result,fieldChanged);
+    const box=$('Mapping');
+    const choose=id=>guarded(valid=>compareProject(valid,id));
+    if(result.singleProject.needsTarget){
+      ProjectExchangeView.destinations(box,result,choose);
+      updateSignature();
+      status('Выберите карточку для сравнения. Данные ещё не изменены.');
+      box.scrollIntoView({block:'start'});
+      return;
+    }
+    plan=result;
+    ProjectExchangeView.review(box,result,fieldChanged,choose);
     if(result.canApply){
       checkbox(result.singleProject.manual?'Подтверждаю источник и каждое отмеченное изменение.':'Подтверждаю источник и создание одного проекта.','trust',box).onchange=updateSignature;
     }
     updateSignature();
     status(!result.canApply?'Нет доступных изменений для записи.':result.singleProject.manual?'Отметьте поля, проверьте выбор и подтвердите его.':'Для добавления проверьте проект и подпишите перенос.');
-    box.scrollIntoView({block:'nearest'});
+    box.scrollIntoView({block:'start'});
   }
-  async function showCatalog(current){
+  async function showCatalog(current,initialId=0){
     status('Чтение проектов из файла…');
     const result=await invoke('exchange_single_catalog',args());
     if(!current())return;
@@ -211,9 +227,30 @@
       projectId=id;invalidate();$('Mapping').replaceChildren();$('Pin').value='';$('Comment').value='';
       status(id?'Нажмите «Сравнить проект».':'Выберите один проект из списка.');
       updateSignature();
-    },guarded(compareProject));
+    },guarded(compareProject),initialId);
     if(!result.projects.length){status('В файле нет действующих проектов.');return}
-    if(result.projects.length===1)await compareProject(current);
+    if(result.projects.length===1 || (initialId && projectId===initialId))await compareProject(current);
+  }
+  function pickFromDatabase(initialId=0){
+    return guarded(async live=>{
+      const file=$('File').files[0],phrase=$('Pass').value,data=encoded;
+      if(!file||!data)return;
+      const files=new DataTransfer();files.items.add(file);
+      tab('import',true);$('File').files=files.files;$('Pass').value=phrase;encoded=data;showFileProtection();
+      const version=sourceVersion;await showCatalog(()=>live()&&version===sourceVersion,initialId);
+    });
+  }
+  function showAmbiguous(box,s){
+    if(!s.ambiguous?.length)return;
+    const group=el('section');group.className='completion-transfer';
+    group.append(el('strong','Для этих проектов нужно выбрать рабочую карточку'),
+        el('p','При общем обновлении они будут пропущены. Кнопка откроет сравнение одного проекта без записи остальных изменений.'));
+    for(const source of s.ambiguous){
+      const btn=el('button','Выбрать карточку · '+source.label+' · Выполнено '+source.done);
+      btn.type='button';btn.className='btn project-select-one';btn.dataset.resolveProject=String(source.id);
+      btn.onclick=pickFromDatabase(source.id);group.append(btn);
+    }
+    box.append(group);
   }
   $('File').onchange=()=>{$('Pass').value='';forgetSource();showFileProtection()};
   $('Pass').oninput=forgetSource;
@@ -232,6 +269,7 @@
       const result=await invoke('exchange_sync_preview',{...args(),compareIfStale:true});
       if(!current())return;
       const box=$('Mapping'), s=result.summary;
+      showAmbiguous(box,s);
       const localTime=value=>value?new Date(value).toLocaleString('ru-RU'):'нет сохранённых проектов';
       if(result.readOnly){
         const info=el('section');info.className='completion-transfer';info.dataset.compareOnly='1';
@@ -248,13 +286,7 @@
         if(s.skippedDone)info.append(el('p','Для обновления выберите более свежую базу или проверьте указанные этапы в реестре и подтвердите выполнение по документам.'));
         const choose=el('button','Выбрать один проект из этого файла','btn');
         choose.type='button';choose.id='xdbChooseFromOld';
-        choose.onclick=guarded(async live=>{
-          const file=$('File').files[0],phrase=$('Pass').value,data=encoded;
-          if(!file||!data)return;
-          const files=new DataTransfer();files.items.add(file);
-          tab('import',true);$('File').files=files.files;$('Pass').value=phrase;encoded=data;showFileProtection();
-          const version=sourceVersion;await showCatalog(()=>live()&&version===sourceVersion);
-        });
+        choose.onclick=pickFromDatabase();
         box.prepend(choose);box.append(info);status('Файл не новее рабочей базы. Сверка завершена. Запись отключена.');
         $('Go').disabled=true;return;
       }
@@ -263,7 +295,7 @@
       showCompleted(box,s,localTime);
       if(s.retainedDone)box.append(el('p','Сохранён статус «Выполнено» у этапов: '+s.retainedDone));
       if(s.skipped.length){const group=el('details');group.append(el('summary','Пропущено проектов: '+s.skipped.length));for(const item of s.skipped)group.append(el('p',item));box.append(group)}
-      if(!result.canApply&&!s.reviewDone?.length){status('Изменений для записи нет.');return}
+      if(!result.canApply&&!s.reviewDone?.length){status(s.ambiguous?.length?'Выберите карточку, чтобы сверить один проект.':'Изменений для записи нет.');return}
       plan=result;checkbox('Источник базы и состав изменений проверены.','trust',box).onchange=updateSignature;
       updateSignature();status(s.reviewDone?.length?'Проверьте спорные статусы до подписания. Повторно применить тот же файл нельзя.':'Введите личный ПИН и комментарий, чтобы подтвердить обновление.');return
     }
@@ -326,8 +358,8 @@
     }
     if($('Go').disabled)throw Error('Для подписания введите личный ПИН и комментарий и подтвердите источник, если требуется.');
     if(single){
-      const manual=plan.singleProject.manual,name=plan.singleProject.name;
-      const payload={...args(),projectId,token:plan.token,selectedFields:selectedFields(),trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value};
+      const manual=plan.singleProject.manual,name=manual?plan.singleProject.targetName:plan.singleProject.name;
+      const payload={...args(),projectId,targetProjectId:plan.singleProject.chosenTarget??null,token:plan.token,selectedFields:selectedFields(),trust:Boolean($('Mapping').querySelector('[data-trust]')?.checked),pin:$('Pin').value,comment:$('Comment').value};
       $('Go').disabled=true;status('Создание резервной копии и запись изменений…');
       let result;
       try{result=await invoke('exchange_single_commit',payload)}
@@ -339,10 +371,19 @@
       if(live()){
         forgetSource();$('File').value='';$('Pass').value='';$('Pin').value='';$('Comment').value='';showFileProtection();
         const receipt=el('section',undefined);receipt.className='completion-transfer';receipt.id='xdbProjectReceipt';
-        receipt.append(el('strong',(manual?'Обновлён проект «':'Создан проект «')+name+'»'),
-            el('p',(manual?'Выбрано изменений — '+result.appliedFields+'. ':'')+'Этапов добавлено — '+result.summary.addedStages+', обновлено — '+result.summary.updatedStages+'.'),
-            el('p','Другие проекты и профили пользователей не менялись.'));
-        $('Mapping').append(receipt);status('Перенос одного проекта завершён.');
+        const id=result.projects[0].target;
+        receipt.append(el('strong',(manual?'Обновлён проект «':'Создан проект «')+name+'» · ID '+id),
+            el('p','Выполнено после записи — '+result.savedDone+' из '+result.savedStages+'. В файле выполнено — '+result.summary.sourceDone+'.'),
+            el('p',(manual?'Выбрано изменений — '+result.appliedFields+'. ':'')+'Этапов добавлено — '+result.summary.addedStages+', обновлено — '+result.summary.updatedStages+'.'));
+        if(manual){
+          const summary=result.summary;
+          receipt.append(el('p','Совпало ранее — '+summary.alreadyDone+' · Перенесено выполненных — '+summary.importedDone+
+            ' · Не выбрано — '+(result.singleProject.availableDone-summary.importedDone)+' · Не сопоставлено — '+summary.skippedDone+'.'));
+        }
+        const open=el('button','Открыть проект ID '+id+' со всеми этапами');open.type='button';open.id='xdbOpenSaved';open.className='btn';
+        open.onclick=()=>document.dispatchEvent(new CustomEvent('production-open-imported',{detail:{projectId:id}}));
+        receipt.append(el('p','Другие проекты и профили пользователей не менялись.'),open);
+        $('Mapping').append(receipt);status('Перенос одного проекта завершён.');receipt.scrollIntoView({block:'nearest'});
       }
       return
     }
@@ -370,7 +411,7 @@
     if(!live())return;
     details(result.projects,$('PlanRows'));profileReport(result.newProfiles,$('PlanRows'));plan=null;$('Go').disabled=true;$('Plan').hidden=true;$('Pin').value='';status('Приём записан.'+(result.backupWarning?' Резервная копия: '+result.backupWarning:''));
   });
-  $('ReviewPane').ontoggle=()=>{$('CommentLabel').hidden=firstRun||(mode!=='import'&&!$('ReviewPane').open)};
+  $('ReviewPane').ontoggle=signingVisibility;
   $('Refresh').onclick=guarded(async live=>{const list=await invoke('exchange_reviews');if(!live())return;const box=$('Reviews');box.replaceChildren();
     if(!list.length)box.append(el('p','Изменений на согласовании нет.'));
     for(const r of list){const d=el('details');d.append(el('summary',r.project+' · '+(fields[r.op.field]||r.op.field)),el('p',r.reason),el('pre','Было: '+fmt(r.op.before)+'\nСейчас: '+fmt(r.server)+'\nПрислано: '+fmt(r.op.after)));

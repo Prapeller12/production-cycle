@@ -37,10 +37,13 @@ def package(kit, out, commit):
     for item in ('frontend/browser-app.js','frontend/ui/db-exchange.js'):
         if b'exchange_single_commit' not in body[item] or b'xdbProjectReceipt' not in body[item]:
             raise ValueError('Missing individual project exchange')
+    for mark in (b'xdbTargets',b'xdbChangeTarget',b'targetProjectId',b'xdbOpenSaved'):
+        if mark not in body['frontend/browser-app.js']:
+            raise ValueError('Missing destination choice')
     if b'xdbSingleImport' not in body['frontend/browser.html']:
         raise ValueError('Missing import control')
     out.mkdir(exist_ok=True,parents=True)
-    name=out/'ProductionCycle_Project_Server_Update_x64.zip'
+    name=out/'ProductionCycle_Match_Server_Update_2026-12-24_x64.zip'
     with ZipFile(name,'x',compression=ZIP_DEFLATED,compresslevel=9) as target:
         for rel,data in body.items():
             target.writestr(rel,data)
