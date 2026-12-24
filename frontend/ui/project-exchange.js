@@ -108,7 +108,7 @@ window.ProjectExchangeView=(()=>{
         if(!item.hidden)shown++;
       }
       let done=p.targetDone;
-      for(const {input,field} of rows)if(input.checked && ['status','add'].includes(field.field)){
+      for(const [,input,field] of rows)if(input.checked && ['status','add'].includes(field.field)){
         if(field.after==='done')done++;
         if(field.before==='done')done--;
       }
