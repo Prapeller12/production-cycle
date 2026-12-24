@@ -23,7 +23,7 @@ impl ReviewFields<'_>{
 }
 
 pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:ProductionSnapshot,
-        file:&str,admin:i64,picks:&[String],history:Vec<audit::transfer_history::Proof>,separate_history:bool)->R<(Value,Vec<Write>)>{
+        file:&str,admin:i64,picks:&[String],history:Vec<audit::transfer_history::Proof>,separate_history:bool,other_active:bool)->R<(Value,Vec<Write>)>{
     let mut changes=ReviewFields{requested:picks.iter().map(String::as_str).collect(),fields:vec![],blocked:vec![],
         changed:BTreeSet::new(),added:0,done:0};
     if changes.requested.len()!=picks.len(){return Err("Одно поле указано несколько раз.".into())}
@@ -68,16 +68,18 @@ pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:Producti
             if changes.choose(Some(&stage),"start",&local.start,&stage.start,stale){out.start=stage.start.clone()}
             if changes.choose(Some(&stage),"deadline",&local.deadline,&stage.deadline,stale){out.deadline=stage.deadline.clone()}
         }else{
-            if separate_history {
+            if other_active {
                 changes.blocked.push(format!("{label} — при раздельных журналах разрешена только сверка имеющихся этапов"));
                 continue
             }
-            if s.time<=d.time || before.stages.iter().any(|x|x.title.trim()==stage.title.trim()&&!incoming.contains(x.uid.as_str())){
-                changes.blocked.push(format!("{label} — отсутствует в проекте, файл не новее или есть одноимённый этап"));
+            if before.stages.iter().any(|x|x.title.trim()==stage.title.trim()&&!incoming.contains(x.uid.as_str())){
+                changes.blocked.push(format!("{label} — уже есть одноимённый этап с другим номером"));
                 continue
             }
             resolved.insert(stage.uid.clone(),stage.uid.clone());
-            if changes.choose(Some(&stage),"add","",stage.status.as_str(),false){
+            // Only explicitly selected additions. Restoring an absent row from
+            // an older file is a new signed correction, never a bulk update.
+            if changes.choose(Some(&stage),"add","",stage.status.as_str(),s.time<=d.time){
                 if parent.as_ref().is_some_and(|uid|absent.contains(uid)){
                     return Err(format!("Для добавления «{label}» отметьте также головной этап."))
                 }
@@ -87,7 +89,10 @@ pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:Producti
                 after.stages.push(new);
                 changes.added+=1;
             }else{absent.insert(stage.uid.clone());}
-            if let Some(row)=changes.fields.last_mut(){row["start"]=json!(stage.start);row["deadline"]=json!(stage.deadline);}
+            if let Some(row)=changes.fields.last_mut(){
+                row["start"]=json!(stage.start);row["deadline"]=json!(stage.deadline);
+                row["parentSeq"]=json!(stage.parent_uid.as_ref().and_then(|uid|from.stages.iter().find(|p|&p.uid==uid)).map(|p|p.seq));
+            }
         }
     }
     if !changes.requested.is_empty(){return Err("Список различий изменился. Повторите проверку проекта.".into())}

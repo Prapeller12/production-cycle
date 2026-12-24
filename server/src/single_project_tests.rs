@@ -78,7 +78,24 @@ fn single_project_roundtrip_scoped_export_replay_role_and_field_controls(){
     assert_eq!(target.list_audit_users().unwrap().len(),1);
     assert_eq!(target.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
     target.delete_project_signed(1,&actual.base_revision.unwrap(),a.id,PIN).unwrap();
-    assert!(one(&target,&a,data,PASS.into(),1,None,None).is_err());
+    let copy=one(&target,&a,data.clone(),PASS.into(),1,None,None).unwrap();
+    assert_eq!(copy["singleProject"]["createAfterDeletion"],true);
+    assert_eq!(copy["singleProject"]["historySeparate"],true);
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,accept(&copy,&[])).is_err());
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,accept(&copy,&["1:status"])).is_err());
+    let explicit=||accept(&copy,&["createAfterDeletion"]);
+    let result=one(&target,&a,data.clone(),PASS.into(),1,None,explicit()).unwrap();
+    assert_eq!(result["projects"][0]["target"],2);
+    assert!(target.load_snapshot_by_id(1).unwrap().is_none());
+    assert_eq!(target.load_snapshot_by_id(2).unwrap().unwrap().stages,source.stages);
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,explicit()).is_err());
+    let mut rename=target.load_snapshot_by_id(2).unwrap().unwrap();
+    rename.project.name="Уточнённое название".into();
+    target.save_signed_snapshot(&rename,a.id,PIN,"Уточнение названия",None).unwrap();
+    let again=one(&target,&a,data.clone(),PASS.into(),1,None,None).unwrap();
+    assert_eq!(again["singleProject"]["candidates"][0]["id"],2);
+    assert_eq!(target.list_projects().unwrap().len(),1);
+    assert_eq!(target.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
 }
 
 #[test]
@@ -245,9 +262,19 @@ fn deleted_duplicate_requires_active_choice_and_no_resurrection(){
     submit(Some(2),accept(&active,&["1:deadline"])).unwrap();
     assert_eq!(db.list_projects().unwrap().len(),1);
     remove(2);
-    assert!(submit(None,None).unwrap_err().contains("удалённые"));
+    let offer=submit(None,None).unwrap();
+    assert_eq!(offer["singleProject"]["createAfterDeletion"],true);
+    assert_eq!(offer["singleProject"]["removedMatches"],2);
+    assert!(submit(None,accept(&offer,&[])).is_err());
     assert!(submit(Some(2),accept(&active,&["1:status"])).is_err());
     assert_eq!(db.list_projects().unwrap().len(),0);
+    // Another session adds a live destination. The archived preview now expires.
+    let mut current=clean(snapshot(&src.c,1).unwrap());
+    for stage in &mut current.stages {stage.status=StageStatus::Work;}
+    db.save_signed_snapshot(&current,a.id,PIN,"Новая карточка",None).unwrap();
+    assert!(submit(None,accept(&offer,&["createAfterDeletion"])).is_err());
+    assert_eq!(db.list_projects().unwrap().len(),1);
+    assert_eq!(submit(None,None).unwrap()["singleProject"]["candidates"][0]["id"],3);
 }
 #[test]
 #[ignore="local read-only file, all target records in memory"]
@@ -281,6 +308,7 @@ fn generate_browser_transfer_fixture_duplicate(){
     let dir=std::path::PathBuf::from(std::env::var("CYCLE_QA_FIXTURES").unwrap());
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("same-name.db"),STANDARD.decode(ambiguous_fixture()).unwrap()).unwrap();
+    std::fs::write(dir.join("archived.pcproj"),STANDARD.decode(archived_fixture().0).unwrap()).unwrap();
 }
 #[test]
 fn a_deleted_history_owner_keeps_its_signatures_during_independent_correction(){
@@ -364,4 +392,149 @@ fn private_all_projects_and_destinations(){
     }
     assert!(totals.0>0);
     println!("PASS all source cards both new and ambiguous. orders={} cards={} stages={} done={} reviewed={} other cards untouched, histories verified",orders.len(),totals.0,totals.1,totals.2,totals.3);
+}
+
+// The encrypted source contains synthetic rows only. Its time predates the deletions.
+fn archived_fixture()->(String,ProductionSnapshot) {
+    let src=ProductionDb::memory().unwrap();
+    let admin=actor(&src,None);
+    let mut card=super::tests::fixture();
+    let row=card.stages.remove(0);
+    card.project.name="Учебное изделие".into();
+    card.project.order_no="924".into();
+    for n in 1..=76 {
+        let mut item=row.clone();
+        item.seq=n;item.sort=n;item.title=format!("Работа {n}");item.uid=format!("demo-{n}");
+        if n%2==0 {item.parent_uid=Some(format!("demo-{}",n-1));}
+        item.comment=format!("Комментарий {n}");
+        if n<=21 {item.status=StageStatus::Done;}
+        card.stages.push(item);
+    }
+    card.next_seq=77;
+    let evidence=crate::audit::CompletionEvidenceInput{document_type:"Акт приёмки".into(),
+        document_reference:"№ QA-21".into(),comment:"Тестовая подпись".into(),
+        stage_uids:card.stages[..21].iter().map(|s|s.uid.clone()).collect()};
+    src.save_signed_snapshot(&card,admin.id,PIN,"Синтетический проект",Some(evidence)).unwrap();
+    age(&src.conn.lock().unwrap(),1);
+    let dir=tempfile::tempdir().unwrap();
+    let path=single::export(&src,&admin,1,PIN,PASS,dir.path()).unwrap();
+    (STANDARD.encode(std::fs::read(path).unwrap()),card)
+}
+
+#[test]
+fn archived_only_encrypted_76_21_new_id_explicit_consent_rollback_and_replay(){
+    let (file,card)=archived_fixture();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    let reviewer=actor(&db,Some(a.id));
+    two_targets(&db,&a,&card);
+    for id in 1..=2 {
+        let previous=db.load_snapshot_by_id(id).unwrap().unwrap();
+        db.delete_project_signed(id,previous.base_revision.as_deref().unwrap(),a.id,PIN).unwrap();
+    }
+    let mut other=super::tests::fixture();other.project.order_no=card.project.order_no.clone();
+    db.save_signed_snapshot(&other,a.id,PIN,"Другое изделие",None).unwrap();
+    let untouched=bytes(&snapshot(&db.conn.lock().unwrap(),3).unwrap()).unwrap();
+    let archived=||{
+        let c=db.conn.lock().unwrap();
+        (1..=2).map(|id|bytes(&crate::production::load_snapshot_for_audit(&c,id).unwrap().unwrap()).unwrap()).collect::<Vec<_>>()
+    };
+    let old=archived();
+    let call=|approval|one(&db,&a,file.clone(),PASS.into(),1,None,approval);
+    let plan=call(None).unwrap();
+    assert_eq!(plan["singleProject"]["removedMatches"],2);
+    assert_eq!(plan["singleProject"]["createAfterDeletion"],true);
+    assert_eq!(plan["singleProject"]["historySeparate"],false);
+    assert_eq!(plan["singleProject"]["stages"],76);
+    assert_eq!(plan["summary"]["sourceDone"],21);
+    let permit=||accept(&plan,&["createAfterDeletion"]);
+    assert!(one(&db,&reviewer,file.clone(),PASS.into(),1,None,permit()).is_err());
+    assert!(one(&db,&a,file.clone(),PASS.into(),1,Some(1),permit()).is_err());
+    assert!(call(accept(&plan,&[])).is_err());
+    assert!(call(accept(&plan,&["createAfterDeletion","1:status"])).is_err());
+    let mut bad=permit().unwrap();bad.1="654321".into();assert!(call(Some(bad)).is_err());
+    let mut bad=permit().unwrap();bad.3=false;assert!(call(Some(bad)).is_err());
+    let mut bad=permit().unwrap();bad.2="  ".into();assert!(call(Some(bad)).is_err());
+    let mut bad=permit().unwrap();bad.0="different".into();assert!(call(Some(bad)).is_err());
+    // Force a late failure inside the signing transaction, after the INSERTs.
+    let mut bad=permit().unwrap();bad.2="X".repeat(2001);assert!(call(Some(bad)).is_err());
+    assert_eq!(db.list_projects().unwrap().len(),1);
+    assert_eq!(archived(),old);
+    let result=call(permit()).unwrap();
+    assert_eq!(result["projects"][0]["target"],4);
+    assert_eq!(result["savedDone"],21);assert_eq!(result["savedStages"],76);
+    assert_eq!(db.load_snapshot_by_id(4).unwrap().unwrap().stages,card.stages);
+    assert_eq!(archived(),old);
+    for id in 1..=2 {assert!(db.load_snapshot_by_id(id).unwrap().is_none());}
+    assert_eq!(bytes(&snapshot(&db.conn.lock().unwrap(),3).unwrap()).unwrap(),untouched);
+    assert!(call(permit()).is_err());
+    assert_eq!(db.list_projects().unwrap().len(),2);
+    let repeat=call(None).unwrap();
+    assert_eq!(repeat["singleProject"]["candidates"][0]["id"],4);
+    let audit=db.list_audit_events(Some(4)).unwrap();
+    assert_eq!(audit.iter().filter(|e|e.event_type=="stage_completed").count(),21);
+    assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
+    let dir=tempfile::tempdir().unwrap();
+    let file=single::export(&db,&a,4,PIN,PASS,dir.path()).unwrap();
+    let data=std::fs::read(file).unwrap();
+    let exported=single::read(&data,PASS,true).unwrap();
+    assert_eq!(snapshot(&exported.c,1).unwrap().stages,card.stages);
+    println!("PASS encrypted file, two archived matches, 76 stages, 21 done, rollback, signatures, export and replay");
+}
+
+#[test]
+fn older_source_adds_only_selected_missing_stages_and_requires_parent(){
+    let (file,source)=archived_fixture();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    let mut partial=source.clone();
+    partial.stages.truncate(2);
+    for stage in &mut partial.stages {stage.status=StageStatus::Work;}
+    partial.stages[0].deadline="2029-05-19".into();
+    db.save_signed_snapshot(&partial,a.id,PIN,"Действующая карточка",None).unwrap();
+    let call=|approval|one(&db,&a,file.clone(),PASS.into(),1,None,approval);
+    let p=call(None).unwrap();
+    assert!(p["targetTime"].as_str().unwrap()>p["sourceTime"].as_str().unwrap());
+    assert_eq!(p["singleProject"]["fields"].as_array().unwrap().iter().filter(|f| f["field"]=="add" && f["older"]==true).count(),74);
+    assert!(call(accept(&p,&["4:add"])).is_err());
+    assert!(call(accept(&p,&["createAfterDeletion"])).is_err());
+    assert_eq!(db.load_snapshot_by_id(1).unwrap().unwrap().stages,partial.stages);
+    let result=call(accept(&p,&["4:add","3:add","1:status"])).unwrap();
+    assert_eq!(result["savedStages"],4);assert_eq!(result["savedDone"],3);
+    let mut expected=partial.stages;expected[0].status=StageStatus::Done;
+    expected.extend_from_slice(&source.stages[2..4]);
+    assert_eq!(db.load_snapshot_by_id(1).unwrap().unwrap().stages,expected);
+    assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
+}
+
+#[test]
+#[ignore="private source opened read-only, no production data in the repository"]
+fn private_recovery_all_cards(){
+    let raw=std::fs::read(std::env::var("CYCLE_TEST_LEGACY").unwrap()).unwrap();
+    let source=single::read(&raw,"",true).unwrap();
+    let data=STANDARD.encode(&raw);
+    let mut counts=(0,0,0);
+    for s in entries(&source.c).unwrap().into_iter().filter(|p|!p.removed){
+        let expected=clean(snapshot(&source.c,s.id).unwrap());
+        let db=ProductionDb::memory().unwrap();
+        let admin=actor(&db,None);
+        let call=|approval|one(&db,&admin,data.clone(),String::new(),s.id,None,approval);
+        let initial=call(None).unwrap();
+        call(accept(&initial,&[])).unwrap();
+        let old=db.load_snapshot_by_id(1).unwrap().unwrap();
+        db.delete_project_signed(1,old.base_revision.as_deref().unwrap(),admin.id,PIN).unwrap();
+        let preview=call(None).unwrap();
+        assert_eq!(preview["singleProject"]["createAfterDeletion"],true);
+        let approve=||accept(&preview,&["createAfterDeletion"]);
+        let result=call(approve()).unwrap();
+        assert_eq!(result["projects"][0]["target"],2);
+        let saved=db.load_snapshot_by_id(2).unwrap().unwrap();
+        assert!(saved.stages==expected.stages && bytes(&saved.project).unwrap()==bytes(&expected.project).unwrap());
+        assert!(db.load_snapshot_by_id(1).unwrap().is_none());
+        assert!(call(approve()).is_err());
+        assert!(run(&db,&admin,data.clone(),String::new(),None).unwrap_err().contains("строго более новая"));
+        assert_eq!(db.verify_audit_log(admin.id,PIN,None).unwrap().invalid_events,0);
+        counts.0+=1;counts.1+=saved.stages.len();counts.2+=done_count(&saved);
+    }
+    println!("PASS create after deletion. cards={} stages={} done={} no duplicates, old bulk blocked",counts.0,counts.1,counts.2);
 }

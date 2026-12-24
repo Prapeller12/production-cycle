@@ -15,9 +15,12 @@ pub(super) fn resolve(
     let active: Vec<_> = local.iter().filter(related).filter(|p| !p.removed).collect();
     let again = "Состав подходящих карточек изменился. Повторите проверку проекта.";
     if active.is_empty() {
-        return Err("Совпали только удалённые карточки. Они не будут восстановлены. Проверьте проект в исходном файле.".into())
+        if requested.is_some() { return Err(again.into()) }
+        let archived:Vec<_>=local.iter().filter(related).collect();
+        return recovery::preview(source,incoming,&archived,history_owners,file,admin,fields,proofs)
     }
     let source_done = done_count(incoming);
+    let other_active = |id| active.iter().any(|p| p.id!=id && history_owners.contains(&p.id));
     let separate_history = |id| history_owners.iter().any(|owner| *owner != id);
     if let Some(id) = requested {
         let d = active.iter().copied().find(|d| d.id == id).ok_or(again)?;
@@ -27,7 +30,7 @@ pub(super) fn resolve(
         // original file digest. Never splice audit chains or copy a foreign GUID.
         let separate = separate_history(id);
         let (mut result, writes) = review::compare(source, incoming, d, current, file, admin, fields,
-            if separate { Vec::new() } else { proofs.to_vec() }, separate)?;
+            if separate { Vec::new() } else { proofs.to_vec() }, separate, other_active(id))?;
         let group: Vec<_> = active.iter().map(|p| (p.id, &p.guid)).collect();
         let decision = hash(&bytes(&("manual-destination-v1", &result["token"], id, group,
             removed, linked, history_owners))?);
@@ -37,10 +40,10 @@ pub(super) fn resolve(
     }
     if !fields.is_empty() { return Err(again.into()) }
     let mut candidates = vec![];
-    for d in active {
+    for &d in &active {
         let current = snapshot(db, d.id)?;
         let (report, _) = review::compare(source, incoming, d, current, file, admin, &[],
-            Vec::new(), separate_history(d.id))?;
+            Vec::new(), separate_history(d.id), other_active(d.id))?;
         let info = &report["singleProject"];
         candidates.push(json!({
             "id": d.id, "name": d.name, "order": d.order, "updated": d.time,

@@ -14,6 +14,8 @@ pub(crate) mod single;
 mod review;
 #[path="destination.rs"]
 mod destination;
+#[path="recovery.rs"]
+mod recovery;
 
 type Time = DateTime<Utc>;
 type Approval = (String,String,String,bool,Vec<String>);
@@ -194,12 +196,16 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
         for h in &s.hashes {if let Some(found)=hash_ids.get(h.as_str()){ids.extend(found.iter().copied());}}
         let history_owners=ids.clone();
         if !legacy {ids.extend(local.iter().filter(|d|d.guid==s.guid).map(|d|d.id));}
+        // This linkage is local to explicit recovery. Bulk reconciliation still
+        // follows the original GUID/history and all of its recency safeguards.
+        let recovered=if only.is_some(){recovery::lookup(dst,legacy,source_id,s)?}else{None};
+        ids.extend(recovered);
         let matches:Vec<_>=local.iter().filter(|d|key(d)==key(s)).collect();
         let ambiguous=ids.len()>1 || (ids.is_empty() && !matches.is_empty()
             && (matches.len()>1 || sources[&key(s)]>1));
         let archived_link=ids.len()==1 && local.iter().any(|d|d.removed && ids.contains(&d.id));
         if only.is_some() {
-            if ambiguous || (archived_link && matches.iter().any(|d|!d.removed)) {
+            if ambiguous || archived_link || recovered.is_some() || (ids.is_empty() && matches.iter().any(|d|d.removed)) {
                 return destination::resolve(dst,s,&from,&local,&ids,&history_owners,target,source_id,
                     admin_id,fields,proofs.get(&s.guid).map(Vec::as_slice).unwrap_or_default())
             }
@@ -221,7 +227,7 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
                 if d.removed {return Err("В принимающей базе этот проект удалён. Автоматическое восстановление запрещено.".into())}
                 let before=snapshot(dst,d.id)?;
                 return review::compare(s,&from,d,before,source_id,admin_id,fields,
-                    proofs.get(&s.guid).cloned().unwrap_or_default(),false);
+                    proofs.get(&s.guid).cloned().unwrap_or_default(),false,false);
             }
             if !fields.is_empty(){return Err("Проект для сравнения больше не найден. Повторите проверку.".into())}
             selection=json!({"id":s.id,"name":s.name,"order":s.order,"stages":from.stages.len(),"target":null});
@@ -371,9 +377,15 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         return Err("Выберите рабочую карточку и повторите проверку проекта.".into())
     }
     let manual=report["singleProject"]["manual"]==true;
+    let recovery=report["singleProject"]["createAfterDeletion"]==true;
     let notes=if manual{vec![]}else{notes};
     if only.is_some() {
-        report["singleProject"]["notes"]=json!(notes.len());
+        if recovery {
+            recovery::check_notes(&tx,&mut report,&notes)?;
+            if approval.is_some() && fields.is_empty(){
+                return Err("Подтвердите создание новой карточки вместо удалённой.".into())
+            }
+        }else{report["singleProject"]["notes"]=json!(notes.len());}
         report["singleProject"]["fingerprint"]=json!(source.fingerprint);
         report["singleProject"]["sender"]=json!(source.sender);
         report["singleProject"]["legacy"]=json!(source.legacy);
@@ -417,13 +429,16 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     for w in approved{
         let id=save_snapshot_tx(&tx,&w.after).map_err(err)?;
         // An individually approved correction is a NEW local save. Never backdate it.
-        if !manual {
+        if !manual && !recovery {
         tx.execute("UPDATE production_cycle SET created_at=?,updated_at=? WHERE id=?",params![w.project.created,w.project.updated,id]).map_err(err)?;
         for (uid,st) in w.stages{
             tx.execute("UPDATE production_stage SET created_at=?,updated_at=? WHERE cycle_id=? AND uid=?",params![st.created,st.updated,id,uid]).map_err(err)?;
         }
         }
-        if w.before.is_none() && !legacy {
+        if recovery {
+            let source=only.ok_or("Для создания новой карточки выберите один проект.")?;
+            recovery::remember(&tx,legacy,&file_id,source,&w.source_key,id)?;
+        }else if w.before.is_none() && !legacy {
             tx.execute("UPDATE exchange_project SET guid=? WHERE project_id=?",params![w.source_key,id]).map_err(err)?;
         }
         audit::transfer_history::import(&tx,id,&w.hashes)?;
@@ -438,10 +453,19 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         if saved.stages.len()!=w.after.stages.len() || completed(&saved)!=completed(&w.after) {
             return Err("Не все выполненные этапы сохранены. Обновление отменено.".into())
         }
+        if recovery {
+            let mut expected=w.after.stages.clone();
+            expected.sort_by_key(|s|s.seq);
+            if saved.stages!=expected || bytes(&saved.project)?!=bytes(&w.after.project)? {
+                return Err("Не совпали данные карточки или этапов. Создание отменено.".into())
+            }
+        }
         let reason=if let Some(source)=only {
             report["savedStages"]=json!(saved.stages.len());
             report["savedDone"]=json!(done_count(&saved));
-            let mode=if report["singleProject"]["historySeparate"]==true {"Ручная сверка без переноса чужого журнала"}
+            let mode=if recovery && report["singleProject"]["historySeparate"]==true {"Новая карточка после удаления, прежние подписи оставлены в архиве"}
+                else if recovery {"Новая карточка после удаления"}
+                else if report["singleProject"]["historySeparate"]==true {"Ручная сверка без переноса чужого журнала"}
                 else if target.is_some() {"Ручной выбор карточки"} else {"Перенос проекта"};
             format!("{mode} · ID в файле {source} → ID в системе {id} · SHA-256 {file_id} · {}",comment.trim())
         }else{comment.clone()};

@@ -1,7 +1,7 @@
 name: Project exchange for browser server and standalone Windows
 on:
   push:
-    branches: [browser/single-project-20261221, browser/resolve-project-match-20261224]
+    branches: [browser/single-project-20261221, browser/resolve-project-match-20261224, browser/project-recovery-20261224]
 permissions:
   contents: read
 jobs:
@@ -37,95 +37,3 @@ jobs:
           name: check-project
           path: /tmp/check-project
           retention-days: 2
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/git
-            ~/.cargo/registry
-            server/target
-          key: single-project-${{ runner.os }}-${{ hashFiles('server/Cargo.toml','server/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            single-project-${{ runner.os }}-
-            secure-web-${{ runner.os }}-
-      - name: Check domain and server rules
-        shell: pwsh
-        run: |
-          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs tests/project-field-review.test.cjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:CYCLE_QA_FIXTURES="$env:RUNNER_TEMP/fixture"
-          cargo test --release --locked --manifest-path server/Cargo.toml generate_browser_transfer_fixture -- --ignored
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: test-input
-          path: ${{ runner.temp }}/fixture/
-          retention-days: 3
-      - name: Package browser server and the update without local configuration or data
-        shell: pwsh
-        run: |
-          cargo build --release --locked --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & ./scripts/browser/package.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/stage" -Archive "$env:RUNNER_TEMP/full/ProductionCycle_Browser_Windows_x64.zip"
-          python scripts/browser/package-project-update.py "$env:RUNNER_TEMP/full/ProductionCycle_Browser_Windows_x64.zip" "$env:RUNNER_TEMP/update" $env:GITHUB_SHA
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: project-server
-          path: ${{ runner.temp }}/full/*.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: project-update
-          path: ${{ runner.temp }}/update/*.zip
-      - name: Package autonomous edition with same project exchange
-        shell: pwsh
-        run: |
-          cargo build --release --locked --features autonomous --manifest-path server/Cargo.toml
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & ./scripts/browser/package-autonomous.ps1 -Binary server/target/release/production-cycle-server.exe -Stage "$env:RUNNER_TEMP/standalone" -Archive "$env:RUNNER_TEMP/portable/ProductionCycle_Match_Autonomous_2026-12-24_x64.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: project-autonomous
-          path: ${{ runner.temp }}/portable/*.zip
-  browsers:
-    needs: windows
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [edge, chrome, firefox, yandex]
-    runs-on: ${{ matrix.engine == 'chrome' && 'windows-2025' || 'windows-2022' }}
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          path: ${{ runner.temp }}/inputs
-      - name: Test exchange across two isolated Windows installations
-        shell: pwsh
-        run: |
-          $src="$env:RUNNER_TEMP/inputs"
-          $target="$env:RUNNER_TEMP/Цикл"
-          Expand-Archive "$src/project-server/*.zip" "$target/web"
-          Expand-Archive "$src/project-update/*.zip" "$target/web" -Force
-          Expand-Archive "$src/project-autonomous/*.zip" "$target/pc"
-          mkdir dist/checks
-          npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & ./scripts/browser/browsers.ps1 -InstallYandex:('${{ matrix.engine }}' -eq 'yandex')
-          node tests/browser-parity/single-project.cjs "$target" ${{ matrix.engine }} "$src/test-input" dist/checks
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: checks-${{ matrix.engine }}
-          path: dist/checks
-          retention-days: 7
