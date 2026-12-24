@@ -1,0 +1,187 @@
+{
+  "commit": "12f1f1c642dd88e7e0ec14ad098f3fdab7718356",
+  "run": "51520616779",
+  "overlayBaselines": [
+    {
+      "date": "2026-12-19",
+      "sha256": "f1a3fcd32093773fd03ba3d4707b4ce3fb2d10c1d603c42a669958aab7f6dd84",
+      "filesMatched": 89
+    },
+    {
+      "date": "2026-12-21",
+      "sha256": "55c1eed7da4b088a1b68651db057b56de65c91137fa9c6161263e4f0b5d5c661",
+      "filesMatched": 89
+    },
+    {
+      "date": "2026-12-24",
+      "sha256": "d8722938557363dd03d37046340fef4e2699d7e076bfd05be2c7cb1239fe4733",
+      "filesMatched": 89
+    }
+  ],
+  "serverUpdate": {
+    "file": "ProductionCycle_Recovery_Server_Update_2026-12-24_x64.zip",
+    "sha256": "1797b62e30908ae34ed74a9ab01d30760c4bcc6748c1c1de55d4c1a9203d4275",
+    "size": 5690255,
+    "exe": {
+      "size": 12158464,
+      "sha256": "94b1a3c98129c50a638a3af39b6faa291c63e4125a63f96d663a581af46ad24a",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "production-cycle-server.exe",
+      "frontend/browser.html",
+      "frontend/browser-app.js",
+      "frontend/index.html",
+      "frontend/services/backend.js",
+      "frontend/styles/user-administration.css",
+      "frontend/ui/app.js",
+      "frontend/styles/app.css",
+      "frontend/ui/db-exchange.js",
+      "frontend/styles/report-print.css",
+      "frontend/services/browser-transport.js",
+      "frontend/ui/project-exchange.js"
+    ],
+    "previousServerSHA256": "d8722938557363dd03d37046340fef4e2699d7e076bfd05be2c7cb1239fe4733",
+    "fullServerSHA256": "b57dd0c43d6e5a7099ba2db0aafe7911c0c9fdb6e8e55be5281caebe1d1c26bd",
+    "changed": [
+      "BUILD.txt",
+      "frontend/browser-app.js",
+      "frontend/ui/db-exchange.js",
+      "frontend/ui/project-exchange.js",
+      "production-cycle-server.exe"
+    ],
+    "matchedAfterUpdate": 89
+  },
+  "standalone": {
+    "file": "ProductionCycle_Recovery_Autonomous_2026-12-24_x64.zip",
+    "sha256": "47988ca609a9537884cbb5d5c9e304642b03076c1e25d1f65194e1a563f508f8",
+    "size": 6049980,
+    "exe": {
+      "size": 13626368,
+      "sha256": "d213e52be31d41edc7387040b11db953993a6d72afc04bdeaca3b8c11d5cce73",
+      "signed": false
+    },
+    "contents": [
+      "BUILD.txt",
+      "ProductionCycle.exe",
+      "Stop.cmd",
+      "КАК ЗАПУСТИТЬ.txt"
+    ]
+  },
+  "sourceTree": "2840f065ef645b542838d6a7405d0aeb15f9d065",
+  "sourceBase": "5e0162f6ed59a092496ecd90c922ea0131186824",
+  "workflow": "https://github.com/Prapeller12/production-cycle/actions/runs/51520616779",
+  "qaWorkflow": "https://github.com/Prapeller12/production-cycle/actions/runs/51520616779",
+  "tests": {
+    "windowsServer2022": {
+      "javascriptPassed": 80,
+      "rust": [
+        {
+          "passed": 80,
+          "failed": 0,
+          "ignored": 10
+        },
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "linux": [
+      {
+        "passed": 10,
+        "failed": 0,
+        "ignored": 5
+      }
+    ],
+    "clientWindowsTested": false
+  },
+  "browserChecks": [
+    {
+      "engine": "edge",
+      "version": "Edg/159.0.4402.55",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "recoveredStages": 76,
+      "recoveredDone": 21,
+      "retryCreatesNoDuplicate": true,
+      "archivedSignatures": true,
+      "olderAdditions": 2,
+      "errors": [],
+      "job": 159228420706,
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "chrome",
+      "version": "Chrome/159.0.8154.59",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "recoveredStages": 76,
+      "recoveredDone": 21,
+      "retryCreatesNoDuplicate": true,
+      "archivedSignatures": true,
+      "olderAdditions": 2,
+      "errors": [],
+      "job": 159228420683,
+      "runner": "windows-2025"
+    },
+    {
+      "engine": "yandex",
+      "version": "YaBrowser/26.10.0.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "recoveredStages": 76,
+      "recoveredDone": 21,
+      "retryCreatesNoDuplicate": true,
+      "archivedSignatures": true,
+      "olderAdditions": 2,
+      "errors": [],
+      "job": 159228420730,
+      "runner": "windows-2022"
+    },
+    {
+      "engine": "firefox",
+      "version": "firefox/162.0",
+      "oldFullBlocked": true,
+      "separateFields": true,
+      "otherProjectUnchanged": true,
+      "serverToStandalone": true,
+      "legacyCompleted": 3,
+      "duplicateCompleted": 21,
+      "selectedCardOpened": true,
+      "switchClearsApproval": true,
+      "encryptedDuplicate": true,
+      "recoveredStages": 76,
+      "recoveredDone": 21,
+      "retryCreatesNoDuplicate": true,
+      "archivedSignatures": true,
+      "olderAdditions": 2,
+      "errors": [],
+      "job": 159228420739,
+      "runner": "windows-2022"
+    }
+  ]
+}
