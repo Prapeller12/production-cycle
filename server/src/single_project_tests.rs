@@ -310,3 +310,58 @@ fn a_deleted_history_owner_keeps_its_signatures_during_independent_correction(){
     assert_eq!(done_count(&db.load_snapshot_by_id(2).unwrap().unwrap()),1);
     assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
 }
+
+#[test]
+#[ignore="all source records, read-only operator input and disposable memory databases"]
+fn private_all_projects_and_destinations(){
+    let raw=std::fs::read(std::env::var("CYCLE_TEST_LEGACY").unwrap()).unwrap();
+    let source=single::read(&raw,"",true).unwrap();
+    let data=STANDARD.encode(&raw);
+    let mut totals=(0usize,0usize,0usize,0usize);
+    let mut orders=BTreeSet::new();
+    for s in entries(&source.c).unwrap().into_iter().filter(|p| !p.removed) {
+        let expected=clean(snapshot(&source.c,s.id).unwrap());
+        let db=ProductionDb::memory().unwrap();
+        let admin=actor(&db,None);
+        let call=|target,approval|one(&db,&admin,data.clone(),String::new(),s.id,target,approval);
+        let get=|id|db.load_snapshot_by_id(id).unwrap().unwrap();
+        let plan=call(None,None).unwrap();
+        assert_eq!(plan["summary"]["newProjects"],1);
+        call(None,accept(&plan,&[])).unwrap();
+        assert!(get(1).stages==expected.stages);
+        assert_eq!(db.verify_audit_log(admin.id,PIN,None).unwrap().invalid_events,0);
+        let db=ProductionDb::memory().unwrap();
+        let admin=actor(&db,None);
+        let mut local=expected.clone();
+        local.project.deadline=if local.project.deadline=="2099-12-31"{"2099-12-30"}else{"2099-12-31"}.into();
+        for row in &mut local.stages {
+            row.status=if row.status==StageStatus::Work {StageStatus::Hold}else{StageStatus::Work};
+            row.deadline=if row.deadline=="2099-12-31"{"2099-12-30"}else{"2099-12-31"}.into();
+        }
+        for _ in 0..2 {db.save_signed_snapshot(&local,admin.id,PIN,"Тест сопоставления",None).unwrap();}
+        let get=|id|db.load_snapshot_by_id(id).unwrap().unwrap();
+        let before=bytes(&get(1)).unwrap();
+        let review=|target,approval|one(&db,&admin,data.clone(),String::new(),s.id,target,approval);
+        let select=review(None,None).unwrap();
+        assert_eq!(select["singleProject"]["candidates"].as_array().unwrap().len(),2);
+        let plan=review(Some(2),None).unwrap();
+        let entry=&plan["singleProject"];
+        assert_eq!(entry["matched"],expected.stages.len());
+        assert!(entry["blocked"].as_array().unwrap().is_empty());
+        let picks:Vec<_>=entry["fields"].as_array().unwrap().iter().map(|v|v["id"].as_str().unwrap()).collect();
+        assert_eq!(picks.len(),1+2*expected.stages.len());
+        let result=review(Some(2),accept(&plan,&picks)).unwrap();
+        let actual=get(2);
+        assert_eq!(result["savedDone"],done_count(&expected));
+        assert!(actual.stages==expected.stages && actual.project.deadline==expected.project.deadline);
+        assert!(before==bytes(&get(1)).unwrap());
+        assert_eq!(db.list_projects().unwrap().len(),2);
+        assert_eq!(db.list_audit_users().unwrap().len(),1);
+        assert_eq!(db.verify_audit_log(admin.id,PIN,None).unwrap().invalid_events,0);
+        assert!(run(&db,&admin,data.clone(),String::new(),None).unwrap_err().contains("строго более новая"));
+        totals.0+=1;totals.1+=actual.stages.len();totals.2+=done_count(&actual);totals.3+=picks.len();
+        orders.insert(s.order);
+    }
+    assert!(totals.0>0);
+    println!("PASS all source cards both new and ambiguous. orders={} cards={} stages={} done={} reviewed={} other cards untouched, histories verified",orders.len(),totals.0,totals.1,totals.2,totals.3);
+}
