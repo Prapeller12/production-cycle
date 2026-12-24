@@ -101,16 +101,17 @@ window.ProjectExchangeView=(()=>{
     const labels={status:'Статус',start:'Начало',deadline:'Срок',add:'Новый этап'};
     const rows=[];
     function render(){
-      let shown=0,selected=0;
-      for(const [item,input,field] of rows){
-        if(input.checked)selected++;
-        item.hidden=!(type.value==='all'||type.value===field||(type.value==='dates'&&['start','deadline'].includes(field))||(type.value==='picked'&&input.checked));
+      let shown=0,selected=0,done=p.targetDone;
+      for(const {item,input,field} of rows){
+        if(input.checked){
+          selected++;
+          if(field.field==='status'||field.field==='add'){
+            if(field.after==='done')done++;
+            if(field.before==='done')done--;
+          }
+        }
+        item.hidden=!(type.value==='all'||type.value===field.field||(type.value==='dates'&&['start','deadline'].includes(field.field))||(type.value==='picked'&&input.checked));
         if(!item.hidden)shown++;
-      }
-      let done=p.targetDone;
-      for(const [,input,field] of rows)if(input.checked && ['status','add'].includes(field.field)){
-        if(field.after==='done')done++;
-        if(field.before==='done')done--;
       }
       counter.textContent='Выбрано '+selected+' из '+rows.length+' · Видно '+shown+' · Будет выполнено '+done;
     }
@@ -126,7 +127,7 @@ window.ProjectExchangeView=(()=>{
       after.append(el('small','Из файла'),document.createTextNode(show(field.after)));
       if(field.field==='status'&&field.before==='done'){after.append(el('small','Снимет отметку выполнения','project-reopen-warning'))}
       input.onchange=()=>{render();changed()};item.append(input,title,before,after);grid.append(item);
-      rows.push([item,input,field.field]);
+      rows.push({item,input,field});
     }
     type.onchange=render;render();root.append(hint,bar,grid);
   }

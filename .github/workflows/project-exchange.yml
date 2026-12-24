@@ -55,7 +55,7 @@ jobs:
       - name: Check domain and server rules
         shell: pwsh
         run: |
-          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs
+          node --test tests/domain.test.cjs tests/statistics-domain.test.cjs tests/statistics-integration.test.cjs tests/project-field-review.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --locked --manifest-path server/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
