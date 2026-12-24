@@ -24,7 +24,7 @@
     const selected=confirmedDone();
     if(single){
       const manual=plan?.singleProject?.manual, count=selectedFields().length;
-      $('Go').textContent=manual?'Подписать и применить ('+count+')':'Подписать и добавить проект';
+      $('Go').textContent=plan?.singleProject?.createAfterDeletion?'Подписать и создать карточку':manual?'Подписать и применить ('+count+')':'Подписать и добавить проект';
       $('Go').disabled=!plan?.canApply||!trust?.checked||!$('Pin').value.trim()||!$('Comment').value.trim()||(manual&&!count);
       return
     }
@@ -213,10 +213,14 @@
     plan=result;
     ProjectExchangeView.review(box,result,fieldChanged,choose);
     if(result.canApply){
-      checkbox(result.singleProject.manual?'Подтверждаю источник и каждое отмеченное изменение.':'Подтверждаю источник и создание одного проекта.','trust',box).onchange=updateSignature;
+      const recreate=result.singleProject.createAfterDeletion;
+      const confirm=checkbox(recreate?'Создать новую карточку из файла. Источник и этапы проверены.':
+        result.singleProject.manual?'Подтверждаю источник и каждое отмеченное изменение.':'Подтверждаю источник и создание одного проекта.','trust',box);
+      if(recreate){confirm.id='xdbCreateAfterDeletion';confirm.dataset.fieldId='createAfterDeletion'}
+      confirm.onchange=updateSignature;
     }
     updateSignature();
-    status(!result.canApply?'Нет доступных изменений для записи.':result.singleProject.manual?'Отметьте поля, проверьте выбор и подтвердите его.':'Для добавления проверьте проект и подпишите перенос.');
+    status(result.singleProject.createAfterDeletion?'Проверьте этапы и подтвердите создание новой карточки.':!result.canApply?'Нет доступных изменений для записи.':result.singleProject.manual?'Отметьте поля, проверьте выбор и подтвердите его.':'Для добавления проверьте проект и подпишите перенос.');
     box.scrollIntoView({block:'start'});
   }
   async function showCatalog(current,initialId=0){
@@ -375,6 +379,9 @@
         receipt.append(el('strong',(manual?'Обновлён проект «':'Создан проект «')+name+'» · ID '+id),
             el('p','Выполнено после записи — '+result.savedDone+' из '+result.savedStages+'. В файле выполнено — '+result.summary.sourceDone+'.'),
             el('p',(manual?'Выбрано изменений — '+result.appliedFields+'. ':'')+'Этапов добавлено — '+result.summary.addedStages+', обновлено — '+result.summary.updatedStages+'.'));
+        if(result.singleProject.createAfterDeletion){
+          receipt.append(el('p','Удалённые карточки остались в архиве. В реестре доступна новая карточка с ID '+id+'.'));
+        }
         if(manual){
           const summary=result.summary;
           receipt.append(el('p','Совпало ранее — '+summary.alreadyDone+' · Перенесено выполненных — '+summary.importedDone+

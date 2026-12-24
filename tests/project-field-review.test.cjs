@@ -19,10 +19,11 @@ test('individual project review counts only selected status changes, including f
   scope.window.ProjectExchangeView.review(new Node('section'),{singleProject,summary:{sourceDone:21}},()=>{},()=>{});
   const summary=nodes.find(v=>v.id==='xdbFieldCount'),mode=nodes.find(v=>v.id==='xdbFieldFilter');
   function select(index){const box=nodes.find(n=>n.dataset.fieldId===String(index));box.checked=!box.checked;box.onchange()}
-  const check=(selected,visible,done)=>assert.equal(summary.textContent,'Выбрано '+selected+' из 4 · Видно '+visible+' · Будет выполнено '+done);
+  const check=(selected,visible,done)=>assert.equal(summary.textContent,'Выбрано '+selected+' из 4 · Видно '+visible+' · Будет выполнено '+done+' из '+(41+Number(nodes.find(n=>n.dataset.fieldId==='3').checked)));
   check(0,4,14);select(0);check(1,4,15);
   mode.value='dates';mode.onchange();select(1);check(2,1,15);
   mode.value='status';mode.onchange();select(2);check(3,2,14);
+  mode.value='completed';mode.onchange();check(3,2,14);
   mode.value='all';mode.onchange();select(3);check(4,4,15);
   mode.value='picked';mode.onchange();select(0);check(3,3,14);
 });

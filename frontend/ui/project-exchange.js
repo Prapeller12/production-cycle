@@ -50,7 +50,7 @@ window.ProjectExchangeView=(()=>{
       meta.append(el('strong','ID '+target.id+' · № '+target.order+' · '+target.name+' · '+target.enterprise),
         el('p','Начало '+date(target.start)+' · Срок '+date(target.deadline)+' · Изменено '+time(target.updated)),
         el('p','Выполнено '+target.done+' из '+target.stages+' · Сопоставлено этапов '+target.matched+' из '+p.stages));
-      if(target.historySeparate)meta.append(el('p','Журнал связан с другой карточкой. Доступна только сверка полей.','project-caution'));
+      if(target.historySeparate)meta.append(el('p','Подписи связаны с другой карточкой и останутся в её журнале.','project-caution'));
       row.append(meta,button);rows.append(row);
     }
     list.append(rows);root.append(list);
@@ -61,7 +61,15 @@ window.ProjectExchangeView=(()=>{
     head.append(el('strong','№ '+p.order+' · '+p.name),
       el('p','В файле '+p.stages+' эт. · Выполнено '+result.summary.sourceDone+' · '+time(result.sourceTime)));
     if(!p.manual){
-      head.append(el('p','Будет создан один новый проект. Проверьте название и номер заказа.'));
+      if(p.createAfterDeletion){
+        head.id='xdbRecovery';
+        head.append(el('p','Действующей карточки нет. Совпадений среди удалённых — '+p.removedMatches+'.','project-caution'),
+          el('p',p.sourceEnterprise+' · Начало '+date(p.sourceStart)+' · Срок '+date(p.sourceDeadline)),
+          el('p','Можно создать новую карточку из этого файла. Дата файла этому не мешает. Удалённые карточки и их журналы сохранятся без изменений.'),
+          el('strong','В новой карточке будет '+p.stages+' эт. · Выполнено '+result.summary.sourceDone+' из '+p.stages));
+        if(p.historySeparate)head.append(el('p','Подписи из файла связаны с прежней карточкой. Журнал останется у неё. В новой карточке будет запись о переносе с вашей подписью.','project-caution'));
+        if(p.notesAlreadyStored)head.append(el('p','Примечания, уже связанные с прежними записями, останутся у них. Количество — '+p.notesAlreadyStored+'.'));
+      }else head.append(el('p','Будет создан один новый проект. Проверьте название и номер заказа.'));
       if(p.notes)head.append(el('p','Подписанных примечаний — '+p.notes));
     }else{
       head.append(el('p','В системе · ID '+p.target+' · № '+p.targetOrder+' · '+p.targetName+' · '+p.enterprise+' · '+time(result.targetTime)),
@@ -91,35 +99,37 @@ window.ProjectExchangeView=(()=>{
       for(const row of p.blocked)issues.append(el('p',row));root.append(issues);
     }
     if(!p.fields.length){root.append(el('p','Доступных различий в статусах и сроках нет.'));return}
+    const additions=p.fields.filter(f=>f.field==='add');
+    if(additions.length)head.append(el('p','Недостающих этапов — '+additions.length+'. Фильтр «Новые этапы» покажет их для поштучного добавления. Для зависимого этапа нужен и головной.'));
     const hint=el('p',undefined,'project-compare-hint');
-    hint.textContent=(Date.parse(result.sourceTime)<=Date.parse(result.targetTime)?'Проект в файле не новее. ':'')+
+    hint.textContent=(Date.parse(result.sourceTime)<=Date.parse(result.targetTime)?'Файл не новее. Вручную принять изменения можно. ':'')+
       'Отметьте только нужные изменения. Они будут записаны текущей датой. Поля без отметки останутся без изменений.';
     const bar=el('div',undefined,'project-field-tools'),type=el('select'),counter=el('strong');
-    for(const [value,name] of [['all','Все различия'],['status','Статусы'],['dates','Начало и срок'],['add','Новые этапы'],['picked','Выбранные поля']])type.append(new Option(name,value));
+    for(const [value,name] of [['all','Все различия'],['status','Статусы'],['completed','Выполненные из файла'],['dates','Начало и срок'],['add','Новые этапы'],['picked','Выбранные поля']])type.append(new Option(name,value));
     type.setAttribute('aria-label','Показать различия');type.id='xdbFieldFilter';counter.id='xdbFieldCount';counter.setAttribute('aria-live','polite');bar.append(type,counter);
     const grid=el('div',undefined,'project-field-list');grid.id='xdbFieldList';
     const labels={status:'Статус',start:'Начало',deadline:'Срок',add:'Новый этап'};
     const rows=[];
     function render(){
-      let shown=0,selected=0,done=p.targetDone;
+      let shown=0,selected=0,done=p.targetDone,added=0;
       for(const {item,input,field} of rows){
         if(input.checked){
-          selected++;
+          selected++;if(field.field==='add')added++;
           if(field.field==='status'||field.field==='add'){
             if(field.after==='done')done++;
             if(field.before==='done')done--;
           }
         }
-        item.hidden=!(type.value==='all'||type.value===field.field||(type.value==='dates'&&['start','deadline'].includes(field.field))||(type.value==='picked'&&input.checked));
+        item.hidden=!(type.value==='all'||type.value===field.field||(type.value==='completed'&&['status','add'].includes(field.field)&&field.after==='done')||(type.value==='dates'&&['start','deadline'].includes(field.field))||(type.value==='picked'&&input.checked));
         if(!item.hidden)shown++;
       }
-      counter.textContent='Выбрано '+selected+' из '+rows.length+' · Видно '+shown+' · Будет выполнено '+done;
+      counter.textContent='Выбрано '+selected+' из '+rows.length+' · Видно '+shown+' · Будет выполнено '+done+(additions.length?' из '+(p.targetStages+added):'');
     }
     for(const field of p.fields){
       const item=el('label',undefined,'checkline project-field-row'),input=el('input');
       input.type='checkbox';input.dataset.fieldId=field.id;
       const title=el('span',field.seq?'№ '+field.seq+' · '+field.title:'Карточка проекта');
-      const name=el('small',labels[field.field]+(field.older?' · Файл не новее':''));
+      const name=el('small',labels[field.field]+(field.parentSeq?' · Головной № '+field.parentSeq:'')+(field.older?' · Из ранней версии':''));
       title.append(name);
       const show=v=>field.field==='add'?(v?statuses[v]+' · '+date(field.start)+' – '+date(field.deadline):'Нет этапа'):field.field==='status'?statuses[v]:date(v);
       const before=el('span'),after=el('span');
