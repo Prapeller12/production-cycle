@@ -52,33 +52,33 @@ fn single_project_roundtrip_scoped_export_replay_role_and_field_controls(){
     assert!(single::inspect(&admin,data.clone(),"incorrect-passphrase".into()).is_err());
     let target=ProductionDb::memory().unwrap();
     let a=actor(&target,None);
-    assert!(one(&target,&staff,data.clone(),PASS.into(),1,None).is_err());
-    let preview=one(&target,&a,data.clone(),PASS.into(),1,None).unwrap();
+    assert!(one(&target,&staff,data.clone(),PASS.into(),1,None,None).is_err());
+    let preview=one(&target,&a,data.clone(),PASS.into(),1,None,None).unwrap();
     assert_eq!(preview["summary"]["newProjects"],1);
-    one(&target,&a,data.clone(),PASS.into(),1,accept(&preview,&[])).unwrap();
-    assert!(one(&target,&a,data.clone(),PASS.into(),1,accept(&preview,&[])).is_err());
+    one(&target,&a,data.clone(),PASS.into(),1,None,accept(&preview,&[])).unwrap();
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,accept(&preview,&[])).is_err());
     let prior=target.load_snapshot_by_id(1).unwrap().unwrap();
     assert_eq!(prior.stages,source.stages);
     let mut changed=prior.clone();changed.stages[0].status=StageStatus::Hold;
     changed.stages[0].comment="Локальное примечание".into();changed.stages[0].deadline="2026-12-28".into();
     target.save_signed_snapshot(&changed,a.id,PIN,"Локальное изменение",None).unwrap();
-    let preview=one(&target,&a,data.clone(),PASS.into(),1,None).unwrap();
+    let preview=one(&target,&a,data.clone(),PASS.into(),1,None,None).unwrap();
     assert_eq!(preview["singleProject"]["fields"].as_array().unwrap().len(),2);
     for ids in [vec![],vec!["1:status","1:status"],vec!["1:title"]] {
-        assert!(one(&target,&a,data.clone(),PASS.into(),1,accept(&preview,&ids)).is_err());
+        assert!(one(&target,&a,data.clone(),PASS.into(),1,None,accept(&preview,&ids)).is_err());
     }
     let mut wrong=accept(&preview,&["1:status"]).unwrap();
     wrong.3=false;
-    assert!(one(&target,&a,data.clone(),PASS.into(),1,Some(wrong)).is_err());
-    one(&target,&a,data.clone(),PASS.into(),1,accept(&preview,&["1:status"])).unwrap();
-    assert!(one(&target,&a,data.clone(),PASS.into(),1,accept(&preview,&["1:deadline"])).is_err());
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,Some(wrong)).is_err());
+    one(&target,&a,data.clone(),PASS.into(),1,None,accept(&preview,&["1:status"])).unwrap();
+    assert!(one(&target,&a,data.clone(),PASS.into(),1,None,accept(&preview,&["1:deadline"])).is_err());
     let actual=target.load_snapshot_by_id(1).unwrap().unwrap();changed.stages[0].status=StageStatus::Work;
     assert_eq!(actual.stages,changed.stages);
     assert_eq!(target.list_projects().unwrap().len(),1);
     assert_eq!(target.list_audit_users().unwrap().len(),1);
     assert_eq!(target.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
     target.delete_project_signed(1,&actual.base_revision.unwrap(),a.id,PIN).unwrap();
-    assert!(one(&target,&a,data,PASS.into(),1,None).is_err());
+    assert!(one(&target,&a,data,PASS.into(),1,None,None).is_err());
 }
 
 #[test]
@@ -96,8 +96,8 @@ fn private_project_rehearsal(){
     let keep=bytes(&target.load_snapshot_by_id(1).unwrap().unwrap()).unwrap();
     let full=run(&target,&a,data.clone(),String::new(),None).unwrap_err();
     assert!(full.contains("строго более новая"));
-    let plan=one(&target,&a,data.clone(),String::new(),id,None).unwrap();
-    let result=one(&target,&a,data.clone(),String::new(),id,accept(&plan,&[])).unwrap();
+    let plan=one(&target,&a,data.clone(),String::new(),id,None,None).unwrap();
+    let result=one(&target,&a,data.clone(),String::new(),id,None,accept(&plan,&[])).unwrap();
     let saved_id=result["projects"][0]["target"].as_i64().unwrap();
     let saved=target.load_snapshot_by_id(saved_id).unwrap().unwrap();
     assert_eq!(saved.stages,expected.stages);
@@ -107,13 +107,13 @@ fn private_project_rehearsal(){
     modified.stages[i].status=StageStatus::Work;
     modified.stages[i].deadline="2030-01-01".into();
     target.save_signed_snapshot(&modified,a.id,PIN,"Локальное уточнение сроков",None).unwrap();
-    let preview=one(&target,&a,data.clone(),String::new(),id,None).unwrap();
+    let preview=one(&target,&a,data.clone(),String::new(),id,None,None).unwrap();
     assert!(preview["singleProject"]["manual"]==true);
-    one(&target,&a,data.clone(),String::new(),id,accept(&preview,&[&format!("{target_seq}:status")])).unwrap();
+    one(&target,&a,data.clone(),String::new(),id,None,accept(&preview,&[&format!("{target_seq}:status")])).unwrap();
     let mid=target.load_snapshot_by_id(saved_id).unwrap().unwrap();
     assert_eq!(mid.stages[i].status,StageStatus::Done);assert_eq!(mid.stages[i].deadline,"2030-01-01");
-    let next=one(&target,&a,data.clone(),String::new(),id,None).unwrap();
-    one(&target,&a,data.clone(),String::new(),id,accept(&next,&[&format!("{target_seq}:deadline")])).unwrap();
+    let next=one(&target,&a,data.clone(),String::new(),id,None,None).unwrap();
+    one(&target,&a,data.clone(),String::new(),id,None,accept(&next,&[&format!("{target_seq}:deadline")])).unwrap();
     assert_eq!(target.load_snapshot_by_id(saved_id).unwrap().unwrap().stages,expected.stages);
     assert_eq!(bytes(&target.load_snapshot_by_id(1).unwrap().unwrap()).unwrap(),keep);
     assert_eq!(target.list_projects().unwrap().len(),2);
@@ -159,14 +159,119 @@ fn two_targets(target:&ProductionDb,a:&audit::AuditUserSummary,from:&ProductionS
 }
 
 #[test]
-fn reproduce_ambiguous_document_before_review(){
+fn choose_one_of_two_identical_cards_protect_peer_and_transfer_21_completions(){
+    let data=ambiguous_fixture();
+    let src=single::read(&STANDARD.decode(&data).unwrap(),"",true).unwrap();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    let staff=actor(&db,Some(a.id));
+    let from=snapshot(&src.c,1).unwrap();
+    two_targets(&db,&a,&from);
+    let mut other=clean(from.clone());
+    other.project.name="Другая карточка с тем же номером".into();
+    for s in &mut other.stages {s.status=StageStatus::Work}
+    db.save_signed_snapshot(&other,a.id,PIN,"Другой проект",None).unwrap();
+    let read=|id|db.load_snapshot_by_id(id).unwrap().unwrap();
+    let keep=bytes(&read(1)).unwrap();
+    let unrelated=bytes(&read(3)).unwrap();
+    let submit=|id,decision|one(&db,&a,data.clone(),String::new(),1,id,decision);
+    assert!(one(&db,&staff,data.clone(),String::new(),1,Some(2),None).is_err());
+    let select=submit(None,None).unwrap();
+    assert_eq!(select["singleProject"]["needsTarget"],true);
+    assert_eq!(select["canApply"],false);assert!(select.get("token").is_none());
+    assert_eq!(select["summary"]["sourceDone"],21);
+    let candidates=select["singleProject"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(),2);
+    assert_eq!(candidates[1]["id"],2);assert_eq!(candidates[1]["matched"],24);
+    assert_eq!(candidates[1]["availableDone"],21);
+    assert!(run(&db,&a,data.clone(),String::new(),None).unwrap_err().contains("строго более новая"));
+    assert!(submit(Some(3),None).is_err());
+    assert!(submit(Some(0),None).is_err());
+    let review=submit(Some(2),None).unwrap();
+    assert_eq!(review["singleProject"]["chosenTarget"],2);
+    let approve=||accept(&review,&["1:status"]);
+    assert!(submit(None,approve()).is_err());
+    assert!(submit(Some(1),approve()).is_err());
+    assert!(submit(Some(3),approve()).is_err());
+    assert!(submit(Some(2),accept(&review,&[])).is_err());
+    let mut blank=approve().unwrap();blank.2=" ".into();
+    assert!(submit(Some(2),Some(blank)).is_err());
+    let mut wrong=approve().unwrap();wrong.1="111111".into();
+    assert!(submit(Some(2),Some(wrong)).is_err());
+    let mut newer=read(2);newer.stages[0].comment="Местная правка".into();
+    db.save_signed_snapshot(&newer,a.id,PIN,"Другая сессия",None).unwrap();
+    assert!(submit(Some(2),approve()).is_err());
+    let check=submit(Some(2),None).unwrap();
+    let fields:Vec<_>=(1..=21).map(|i|format!("{i}:status")).collect();
+    let selections:Vec<_>=fields.iter().map(String::as_str).collect();
+    let approval=||accept(&check,&selections);
+    let result=submit(Some(2),approval()).unwrap();
+    assert_eq!(result["savedDone"],21);assert_eq!(result["savedStages"],24);
+    assert_eq!(result["projects"][0]["target"],2);
+    assert_eq!(result["summary"]["importedDone"],21);
+    assert_eq!(result["appliedFields"],21);
+    assert!(submit(Some(2),approval()).is_err());
+    for row in newer.stages.iter_mut().take(21){row.status=StageStatus::Done;}
+    assert_eq!(newer.stages,read(2).stages);
+    assert_eq!(keep,bytes(&read(1)).unwrap());
+    assert_eq!(unrelated,bytes(&read(3)).unwrap());
+    assert_eq!(db.list_projects().unwrap().len(),3);
+    assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
+    assert!(run(&db,&a,data.clone(),String::new(),None).unwrap_err().contains("строго более новая"));
+    println!("PASS selected destination, 21 completed, two untouched peers, stale review rejected");
+}
+
+#[test]
+fn deleted_duplicate_requires_active_choice_and_no_resurrection(){
     let data=ambiguous_fixture();
     let src=single::read(&STANDARD.decode(&data).unwrap(),"",true).unwrap();
     let db=ProductionDb::memory().unwrap();
     let a=actor(&db,None);
     two_targets(&db,&a,&snapshot(&src.c,1).unwrap());
-    let error=one(&db,&a,data,String::new(),1,None).unwrap_err();
-    println!("REPRODUCED {error}");
-    assert!(error.contains("неоднозначное совпадение проектов. Выполненных в файле: 21"));
+    let submit=|id,decision|one(&db,&a,data.clone(),String::new(),1,id,decision);
+    let remove=|id| {
+        let rev=db.load_snapshot_by_id(id).unwrap().unwrap().base_revision.unwrap();
+        db.delete_project_signed(id,&rev,a.id,PIN).unwrap();
+    };
+    let preview=submit(Some(2),None).unwrap();
+    remove(1);
+    assert!(submit(Some(2),accept(&preview,&["1:status"])).is_err());
+    let select=submit(None,None).unwrap();
+    assert_eq!(select["singleProject"]["removedMatches"],1);
+    assert_eq!(select["singleProject"]["candidates"].as_array().unwrap().len(),1);
+    assert!(submit(Some(1),None).is_err());
+    let active=submit(Some(2),None).unwrap();
+    assert_eq!(active["singleProject"]["target"],2);
+    submit(Some(2),accept(&active,&["1:deadline"])).unwrap();
+    assert_eq!(db.list_projects().unwrap().len(),1);
+    remove(2);
+    assert!(submit(None,None).unwrap_err().contains("удалённые"));
+    assert!(submit(Some(2),accept(&active,&["1:status"])).is_err());
+    assert_eq!(db.list_projects().unwrap().len(),0);
+}
+#[test]
+#[ignore="local read-only file, all target records in memory"]
+fn private_duplicate_rehearsal(){
+    let raw=std::fs::read(std::env::var("CYCLE_TEST_LEGACY").unwrap()).unwrap();
+    let id:i64=std::env::var("CYCLE_SOURCE_ID").unwrap().parse().unwrap();
+    let src=single::read(&raw,"",true).unwrap();
+    let from=snapshot(&src.c,id).unwrap();
+    let db=ProductionDb::memory().unwrap();
+    let a=actor(&db,None);
+    two_targets(&db,&a,&from);
+    let before=bytes(&db.load_snapshot_by_id(1).unwrap().unwrap()).unwrap();
+    let submit=|target,approval|one(&db,&a,STANDARD.encode(&raw),String::new(),id,target,approval);
+    assert!(submit(None,None).unwrap()["singleProject"]["needsTarget"]==true);
+    let review=submit(Some(2),None).unwrap();
+    let keys:Vec<_>=from.stages.iter().filter(|s|s.status==StageStatus::Done).map(|s|format!("{}:status",s.seq)).collect();
+    let fields:Vec<_>=keys.iter().map(String::as_str).collect();
+    let result=submit(Some(2),accept(&review,&fields)).unwrap();
+    let written=db.load_snapshot_by_id(2).unwrap().unwrap();
+    assert_eq!(result["savedDone"],keys.len());
+    assert_eq!(done_count(&written),done_count(&from));
+    assert_eq!(written.stages[0].deadline,"2030-01-01");
+    assert_eq!(before,bytes(&db.load_snapshot_by_id(1).unwrap().unwrap()).unwrap());
+    assert_eq!(db.verify_audit_log(a.id,PIN,None).unwrap().invalid_events,0);
     assert_eq!(db.list_projects().unwrap().len(),2);
+    println!("PASS duplicate destination stages={} done={} peer unchanged, dates and log verified",from.stages.len(),keys.len());
 }

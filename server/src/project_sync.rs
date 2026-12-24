@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod single;
 #[path="field_review.rs"]
 mod review;
+#[path="destination.rs"]
+mod destination;
 
 type Time = DateTime<Utc>;
 type Approval = (String,String,String,bool,Vec<String>);
@@ -72,7 +74,7 @@ fn fresh(source:Time, target:Option<Time>)->R<()> {
 #[serde(rename_all="camelCase")]
 struct Summary {
     new_projects:usize, updated_projects:usize, added_stages:usize, updated_stages:usize,
-    retained_done:usize, unchanged_projects:usize, skipped:Vec<String>,
+    retained_done:usize, unchanged_projects:usize, skipped:Vec<String>, ambiguous:Vec<Value>,
     source_done:usize, already_done:usize, imported_done:usize, skipped_done:usize,
     review_done:Vec<Review>, blocked_done:Vec<String>, differences:Vec<Value>,
 }
@@ -167,7 +169,7 @@ fn merge(source:&Entry, src:&ProductionSnapshot, target:&Entry, old:&ProductionS
     Ok((next,stamps,added,updated,retained))
 }
 fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,compare_if_stale:bool,
-        proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>,only:Option<i64>,fields:&[String])->R<(Value,Vec<Write>)> {
+        proofs:&BTreeMap<String,Vec<crate::audit::transfer_history::Proof>>,only:Option<i64>,target:Option<i64>,fields:&[String])->R<(Value,Vec<Write>)> {
     let incoming=entries(src)?;let local=entries(dst)?;
     let selected=|e:&&Entry|!e.removed && only.is_none_or(|id|e.id==id);
     let latest=incoming.iter().filter(selected).map(|e|e.time).max().ok_or("Выбранный проект отсутствует или удалён.")?;
@@ -190,20 +192,36 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
         summary.source_done+=completed;
         let mut ids=BTreeSet::new();
         for h in &s.hashes {if let Some(found)=hash_ids.get(h.as_str()){ids.extend(found.iter().copied());}}
+        let history_owners=ids.clone();
         if !legacy {ids.extend(local.iter().filter(|d|d.guid==s.guid).map(|d|d.id));}
         let matches:Vec<_>=local.iter().filter(|d|key(d)==key(s)).collect();
+        let ambiguous=ids.len()>1 || (ids.is_empty() && !matches.is_empty()
+            && (matches.len()>1 || sources[&key(s)]>1));
+        let archived_link=ids.len()==1 && local.iter().any(|d|d.removed && ids.contains(&d.id));
+        if only.is_some() {
+            if ambiguous || (archived_link && matches.iter().any(|d|!d.removed)) {
+                return destination::resolve(dst,s,&from,&local,&ids,&history_owners,target,source_id,
+                    admin_id,fields,proofs.get(&s.guid).map(Vec::as_slice).unwrap_or_default())
+            }
+            if target.is_some() {
+                return Err("Состав подходящих карточек изменился. Повторите проверку проекта.".into())
+            }
+        }
         let dest=if ids.len()==1 {local.iter().find(|d|ids.contains(&d.id))}
             // With no possible local target, distinct source projects can safely
             // be inserted independently, even with identical names and orders.
             else if ids.is_empty() && matches.is_empty() {None}
             else if ids.is_empty() && matches.len()==1 && sources[&key(s)]==1 {Some(matches[0])}
-            else {summary.skip(&label,"неоднозначное совпадение проектов",completed);continue};
+            else {
+                summary.ambiguous.push(json!({"id":s.id,"label":label,"done":completed}));
+                summary.skip(&label,"неоднозначное совпадение проектов",completed);continue
+            };
         if only.is_some() {
             if let Some(d)=dest {
                 if d.removed {return Err("В принимающей базе этот проект удалён. Автоматическое восстановление запрещено.".into())}
                 let before=snapshot(dst,d.id)?;
                 return review::compare(s,&from,d,before,source_id,admin_id,fields,
-                    proofs.get(&s.guid).cloned().unwrap_or_default());
+                    proofs.get(&s.guid).cloned().unwrap_or_default(),false);
             }
             if !fields.is_empty(){return Err("Проект для сравнения больше не найден. Повторите проверку.".into())}
             selection=json!({"id":s.id,"name":s.name,"order":s.order,"stages":from.stages.len(),"target":null});
@@ -324,20 +342,21 @@ fn plan(src:&Connection,dst:&Connection,legacy:bool,source_id:&str,admin_id:i64,
 }
 
 pub fn run(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,approval:Option<(String,String,String,bool,Vec<String>)>)->R<Value>{
-    execute(db,user,data,pass,approval,false,None)
+    execute(db,user,data,pass,approval,false,None,None)
 }
 
 pub fn inspect(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String)->R<Value>{
-    execute(db,user,data,pass,None,true,None)
+    execute(db,user,data,pass,None,true,None,None)
 }
 
-pub fn one(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,id:i64,approval:Option<Approval>)->R<Value>{
+pub fn one(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,id:i64,target:Option<i64>,approval:Option<Approval>)->R<Value>{
+    if target.is_some_and(|v|!(1..=9_007_199_254_740_991).contains(&v)){return Err("Выберите действующий проект в системе.".into())}
     if id<1 {return Err("Выберите один проект из файла.".into())}
-    execute(db,user,data,pass,approval,false,Some(id))
+    execute(db,user,data,pass,approval,false,Some(id),target)
 }
 
 fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:String,
-           approval:Option<Approval>,compare_if_stale:bool,only:Option<i64>)->R<Value>{
+           approval:Option<Approval>,compare_if_stale:bool,only:Option<i64>,target:Option<i64>)->R<Value>{
     if user.role!="admin"||!user.active||user.deleted{return Err("Обновлять базу проектов может только администратор.".into())}
     if data.len()>exchange_file::MAX*4/3+8{return Err("Превышен допустимый размер базы.".into())}
     let raw=STANDARD.decode(data).map_err(err)?;let file_id=hash(&raw);
@@ -347,7 +366,10 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
     let mut c=db.conn.lock().map_err(err)?;
     let tx=c.transaction_with_behavior(if approval.is_some(){TransactionBehavior::Immediate}else{TransactionBehavior::Deferred}).map_err(err)?;
     let fields=approval.as_ref().filter(|_|only.is_some()).map(|a|a.4.as_slice()).unwrap_or_default();
-    let (mut report,writes)=plan(&source.c,&tx,legacy,&file_id,user.id,compare_if_stale && approval.is_none(),&source.proofs,only,fields)?;
+    let (mut report,writes)=plan(&source.c,&tx,legacy,&file_id,user.id,compare_if_stale && approval.is_none(),&source.proofs,only,target,fields)?;
+    if approval.is_some() && report["singleProject"]["needsTarget"]==true {
+        return Err("Выберите рабочую карточку и повторите проверку проекта.".into())
+    }
     let manual=report["singleProject"]["manual"]==true;
     let notes=if manual{vec![]}else{notes};
     if only.is_some() {
@@ -416,7 +438,13 @@ fn execute(db:&ProductionDb,user:&audit::AuditUserSummary,data:String,pass:Strin
         if saved.stages.len()!=w.after.stages.len() || completed(&saved)!=completed(&w.after) {
             return Err("Не все выполненные этапы сохранены. Обновление отменено.".into())
         }
-        let reason=if only.is_some(){format!("Перенос проекта [{}] · {}",&file_id[..16],comment.trim())}else{comment.clone()};
+        let reason=if let Some(source)=only {
+            report["savedStages"]=json!(saved.stages.len());
+            report["savedDone"]=json!(done_count(&saved));
+            let mode=if report["singleProject"]["historySeparate"]==true {"Ручная сверка без переноса чужого журнала"}
+                else if target.is_some() {"Ручной выбор карточки"} else {"Перенос проекта"};
+            format!("{mode} · ID в файле {source} → ID в системе {id} · SHA-256 {file_id} · {}",comment.trim())
+        }else{comment.clone()};
         audit::record_exchange(&tx,user.id,&pin,id,&reason,w.before.as_ref(),&saved)?;
     }
     if only.is_none(){

@@ -22,7 +22,7 @@ impl App {
                         Some((arg(args,"token")?,arg(args,"pin")?,arg(args,"comment")?,arg(args,"trust")?,
                             arg::<Option<Vec<String>>>(args,"selectedFields")?.unwrap_or_default()))
                     }else{None};
-                    value(crate::project_sync::one(&self.db,actor,arg(args,"data")?,arg(args,"passphrase")?,arg(args,"projectId")?,approval)?)
+                    value(crate::project_sync::one(&self.db,actor,arg(args,"data")?,arg(args,"passphrase")?,arg(args,"projectId")?,arg(args,"targetProjectId")?,approval)?)
                 }
                 _=>Err("Неизвестная операция с проектом.".into())
             }

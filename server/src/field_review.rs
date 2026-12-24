@@ -23,11 +23,13 @@ impl ReviewFields<'_>{
 }
 
 pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:ProductionSnapshot,
-        file:&str,admin:i64,picks:&[String],history:Vec<audit::transfer_history::Proof>)->R<(Value,Vec<Write>)>{
+        file:&str,admin:i64,picks:&[String],history:Vec<audit::transfer_history::Proof>,separate_history:bool)->R<(Value,Vec<Write>)>{
     let mut changes=ReviewFields{requested:picks.iter().map(String::as_str).collect(),fields:vec![],blocked:vec![],
         changed:BTreeSet::new(),added:0,done:0};
     if changes.requested.len()!=picks.len(){return Err("Одно поле указано несколько раз.".into())}
     let mut after=before.clone();
+    let mut matched=0usize;
+    let mut same_done=0usize;
     let older=s.stamp.time<=d.stamp.time;
     if changes.choose(None,"start",&before.project.start,&from.project.start,older){after.project.start=from.project.start.clone()}
     if changes.choose(None,"deadline",&before.project.deadline,&from.project.deadline,older){after.project.deadline=from.project.deadline.clone()}
@@ -54,6 +56,8 @@ pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:Producti
                 changes.blocked.push(format!("{label} — расходятся номер, название или подчинённость"));
                 continue
             }
+            matched+=1;
+            if stage.status==StageStatus::Done && local.status==StageStatus::Done {same_done+=1;}
             resolved.insert(stage.uid.clone(),local.uid.clone());
             let stale=s.stages[&stage.uid].time<=d.stages[&local.uid].time;
             let out=&mut after.stages[index];
@@ -64,6 +68,10 @@ pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:Producti
             if changes.choose(Some(&stage),"start",&local.start,&stage.start,stale){out.start=stage.start.clone()}
             if changes.choose(Some(&stage),"deadline",&local.deadline,&stage.deadline,stale){out.deadline=stage.deadline.clone()}
         }else{
+            if separate_history {
+                changes.blocked.push(format!("{label} — при раздельных журналах разрешена только сверка имеющихся этапов"));
+                continue
+            }
             if s.time<=d.time || before.stages.iter().any(|x|x.title.trim()==stage.title.trim()&&!incoming.contains(x.uid.as_str())){
                 changes.blocked.push(format!("{label} — отсутствует в проекте, файл не новее или есть одноимённый этап"));
                 continue
@@ -84,11 +92,17 @@ pub(super) fn compare(s:&Entry,from:&ProductionSnapshot,d:&Entry,before:Producti
     }
     if !changes.requested.is_empty(){return Err("Список различий изменился. Повторите проверку проекта.".into())}
     if !picks.is_empty(){check(&after)?;}
-    let summary=Summary{source_done:done_count(from),updated_projects:usize::from(!picks.is_empty()),
+    let available_done=changes.fields.iter().filter(|v|(v["field"]=="status" || v["field"]=="add") && v["after"]=="done").count();
+    let total=done_count(from);
+    let missing=total.checked_sub(same_done+available_done).ok_or("Не удалось сверить выполнение этапов.")?;
+    let summary=Summary{source_done:total,already_done:same_done,skipped_done:missing,updated_projects:usize::from(!picks.is_empty()),
         updated_stages:changes.changed.len(),added_stages:changes.added,imported_done:changes.done,..Summary::default()};
     let selection=json!({"id":s.id,"name":s.name,"order":s.order,"stages":from.stages.len(),"manual":true,
+        "matched":matched,"availableDone":available_done,"historySeparate":separate_history,
+        "enterprise":before.project.enterprise,"targetStart":before.project.start,"targetDeadline":before.project.deadline,
+        "targetStages":before.stages.len(),"targetDone":done_count(&before),
         "target":d.id,"targetName":d.name,"targetOrder":d.order,"fields":changes.fields,"blocked":changes.blocked});
-    let token=hash(&bytes(&("field-review-v1",file,admin,&selection,&before.base_revision,s.time,d.time))?);
+    let token=hash(&bytes(&("field-review-v2",file,admin,&selection,&before.base_revision,s.time,d.time))?);
     let report=json!({"token":token,"singleProject":selection,"sourceTime":s.time,"targetTime":d.time,
         "summary":summary,"appliedFields":picks.len(),"canApply":!changes.fields.is_empty()});
     if picks.is_empty(){return Ok((report,vec![]))}
